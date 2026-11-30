@@ -21,6 +21,20 @@ export function createBrowserOpenClawMock(): OpenClawAPI {
   ];
 
   return {
+    todos: {
+      list: async () => {
+        throw new Error("Todos require the desktop Gateway.");
+      },
+      add: async () => {
+        throw new Error("Todos require the desktop Gateway.");
+      },
+      update: async () => {
+        throw new Error("Todos require the desktop Gateway.");
+      },
+      delete: async () => {
+        throw new Error("Todos require the desktop Gateway.");
+      },
+    },
     features: { githubCopilot: false },
     gateway: {
       getStatus: async () => "running",

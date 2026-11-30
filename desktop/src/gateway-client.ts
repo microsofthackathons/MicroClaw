@@ -411,11 +411,25 @@ export class GatewayClient {
   }
 
   /** Load chat history for a session. */
-  async loadHistory(sessionKey: string): Promise<ChatHistoryResult> {
+  async loadHistory(
+    sessionKey: string,
+    options: { toolResultMaxChars?: number } = {},
+  ): Promise<ChatHistoryResult> {
+    const toolResultMaxChars = options.toolResultMaxChars;
+    if (
+      toolResultMaxChars !== undefined &&
+      (!Number.isSafeInteger(toolResultMaxChars) ||
+        toolResultMaxChars < 1 ||
+        toolResultMaxChars > 131072)
+    )
+      throw new Error("Invalid tool result history limit");
+    const toolEvidence =
+      toolResultMaxChars === undefined ? {} : { maxChars: toolResultMaxChars, toolResultMaxChars };
     const generation = this.connectionGeneration;
     const history = await this.request<ChatHistoryResult>("chat.history", {
       sessionKey,
       limit: 200,
+      ...toolEvidence,
     });
     const canonicalKey = resolveChatHistorySessionKey(sessionKey, history);
     const pages = [history.messages ?? []];
@@ -438,6 +452,7 @@ export class GatewayClient {
         sessionKey: canonicalKey,
         limit: 200,
         ...selector,
+        ...toolEvidence,
       });
       if (
         generation !== this.connectionGeneration ||

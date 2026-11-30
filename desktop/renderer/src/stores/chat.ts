@@ -232,8 +232,6 @@ export const useChatStore = defineStore("chat", () => {
   /** Timestamp of the last streaming event (delta, tool, final). Used for stale-stream detection. */
   const lastStreamEventAt = ref<number | null>(null);
 
-  /** Prompt text to pre-fill in the chat input after navigation. */
-  const pendingPrompt = ref<string | null>(null);
   const pendingSessionAgentId = ref<string | undefined>(undefined);
 
   /**
@@ -1444,6 +1442,21 @@ export const useChatStore = defineStore("chat", () => {
   function handleChatEvent(payload: ChatEventPayload) {
     // The gateway normalizes session keys (e.g. "default" → "agent:main:default").
     const incoming = payload.sessionKey;
+    // Native chat.inject commits an independent assistant message, not the end
+    // of the user's active run. In particular, Todo reminders must not launch
+    // model-backed title generation or retire a foreground response.
+    if (
+      payload.state === "final" &&
+      (payload.runId?.startsWith("inject-") || payload.runId?.startsWith("microclaw-todo:"))
+    ) {
+      if (
+        (incoming === sessionKey.value || incoming === resolvedSessionKey.value) &&
+        !streaming.value &&
+        !sending.value
+      )
+        void loadHistory({ showLoading: false, passive: true });
+      return;
+    }
     if (payload.state === "final" && serverRuns.outputCommitted(incoming, payload.runId)) {
       if (incoming === sessionKey.value || incoming === resolvedSessionKey.value)
         void loadHistory({ showLoading: false });
@@ -2272,7 +2285,6 @@ export const useChatStore = defineStore("chat", () => {
     mainSessionKey,
     lastMessageMap,
     lastStreamEventAt,
-    pendingPrompt,
     getDraft,
     clearDraft,
     switchAgentSession,

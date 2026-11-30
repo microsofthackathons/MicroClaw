@@ -1,0 +1,17 @@
+{
+  "name": "@microclaw/todos",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "peerDependencies": {
+    "openclaw": "2026.10.10"
+  },
+  "openclaw": {
+    "extensions": [
+      "./index.mjs"
+    ]
+  },
+  "scripts": {
+    "test": "node --test *.test.mjs"
+  }
+}

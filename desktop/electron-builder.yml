@@ -54,6 +54,13 @@ nsis:
   shortcutName: OpenClaw
 
 extraResources:
+  - from: ../plugins/microclaw-todos/
+    to: microclaw-todos/
+    filter:
+      - package.json
+      - openclaw.plugin.json
+      - index.mjs
+      - store.mjs
   - from: ../scripts/windows/npm-registry.ps1
     to: npm-registry.ps1
   - from: resources/npm-registry.json

@@ -39,6 +39,11 @@ const router = createRouter({
       component: () => import("@/views/SettingsView.vue"),
     },
     {
+      path: "/todos/:agentId?",
+      name: "todos",
+      component: () => import("@/views/TodosView.vue"),
+    },
+    {
       path: "/setup",
       name: "setup",
       component: () => import("@/views/SetupWizard.vue"),

@@ -28,6 +28,7 @@ import {
   searchSetupUpgradeCommitted,
 } from "./background-search-provider";
 import { configurePerformanceFixture, PERFORMANCE_ARGUMENT } from "./performance-fixture";
+import { configureIsolatedTestProfile } from "./isolated-test-profile";
 import {
   hasLocalModelPrimary,
   LocalModelService,
@@ -319,6 +320,14 @@ import {
   type WindowsNodeMxcCronResumeFence,
 } from "./windows-node-mxc-cron";
 import {
+  ensureTodoPlugin,
+  prepareTodoRuntime,
+  resolveTodoPluginRoot,
+  todoPluginEnabled,
+} from "./todos/runtime";
+import { registerTodoIpc } from "./todos/ipc";
+import { TodoDispatcher } from "./todos/dispatcher";
+import {
   inspectWindowsNodeMxcHooksStatus,
   type WindowsNodeMxcHooksStatus,
 } from "./windows-node-mxc-hooks";
@@ -441,6 +450,7 @@ if (shouldDisableHardwareAcceleration(process.env, process.platform, os.release(
 // ---------------------------------------------------------------------------
 // State
 // ---------------------------------------------------------------------------
+configureIsolatedTestProfile(app, process.env);
 const performanceFixture = configurePerformanceFixture(app, process.env, {
   runtimePreparationOnly: process.argv.includes(INSTALLER_RUNTIME_ARGUMENT),
 });
@@ -528,6 +538,7 @@ const RENDERER_WRITABLE_SETTING_KEYS = new Set([
 let mainWindow: BrowserWindow | null = null;
 let gatewayProcess: ChildProcess | null = null;
 let gwClient: GatewayClient | null = null;
+const todoDispatcher = new TodoDispatcher(() => gwClient);
 let gatewayPort = 0;
 let gatewayToken = "";
 let applicationServicesStartPromise: Promise<void> | null = null;
@@ -6256,6 +6267,18 @@ async function runGatewayStartup(
   if (externallyManagedGateway) failForExternalGateway(configuredPort);
   logStartupTiming("weixin-runtime-start");
   if (!alreadyRunning) {
+    const todoConfig = preparedPersonas?.config ?? readConfig();
+    if (todoConfig && todoPluginEnabled(todoConfig)) {
+      const todoRoot = prepareTodoRuntime(
+        resolveTodoPluginRoot(app.isPackaged, process.resourcesPath),
+        stateDir,
+        resolveOpenClawPackageDir(entryPath),
+      );
+      if (ensureTodoPlugin(todoConfig, todoRoot)) {
+        if (preparedPersonas) preparedPersonas.changed = true;
+        else fs.writeFileSync(getConfigPath(), JSON.stringify(todoConfig, null, 2), "utf-8");
+      }
+    }
     const bundledWeixinPluginRoot = resolveBundledWeixinPluginRoot(
       app.isPackaged,
       process.resourcesPath,
@@ -8330,17 +8353,22 @@ function registerIpcHandlers(): void {
     },
   );
 
-  ipcMain.handle("chat:load-history", async (_event, params: { sessionKey: string }) => {
-    if (!gwClient?.connected) throw new Error("Gateway not connected");
-    const client = gwClient;
-    const timing = currentGatewayStartupTiming;
-    const generation = gatewayGenerationId;
-    const history = await client.loadHistory(params.sessionKey);
-    if (client === gwClient && timing === currentGatewayStartupTiming) {
-      timing?.historyReady(generation);
-    }
-    return history;
-  });
+  ipcMain.handle(
+    "chat:load-history",
+    async (_event, params: { sessionKey: string; toolResultMaxChars?: number }) => {
+      if (!gwClient?.connected) throw new Error("Gateway not connected");
+      const client = gwClient;
+      const timing = currentGatewayStartupTiming;
+      const generation = gatewayGenerationId;
+      const history = await client.loadHistory(params.sessionKey, {
+        toolResultMaxChars: params.toolResultMaxChars,
+      });
+      if (client === gwClient && timing === currentGatewayStartupTiming) {
+        timing?.historyReady(generation);
+      }
+      return history;
+    },
+  );
 
   ipcMain.handle("chat:observe-session", async (_event, params: { sessionKey: string | null }) => {
     if (!gwClient) throw new Error("Gateway client unavailable");
@@ -8427,6 +8455,7 @@ function registerIpcHandlers(): void {
   ipcMain.handle("chat:is-connected", () => isApplicationServiceReady());
 
   // --- Cron / Scheduled Tasks ---
+  registerTodoIpc(ipcMain, () => gwClient);
   ipcMain.handle("cron:list", async () => {
     if (!gwClient?.connected) throw new Error("Gateway not connected");
     return await gwClient.listCronJobs();
@@ -9766,6 +9795,7 @@ const applicationStartup = app.whenReady().then(async () => {
   }
 
   registerIpcHandlers();
+  todoDispatcher.start();
 
   // Sync auto-start with OS
   if (!performanceFixture) {
@@ -9876,6 +9906,7 @@ app.on("window-all-closed", () => {
 });
 
 app.on("before-quit", (event) => {
+  todoDispatcher.stop();
   if (applicationQuitReady) return;
   event.preventDefault();
   if (!explicitQuitRequested) explicitQuitRequested = true;

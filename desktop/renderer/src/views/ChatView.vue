@@ -199,7 +199,6 @@ function handleCardSelect(prompt: string) {
 
 function clearComposeInput() {
   chatStore.clearDraft();
-  chatStore.pendingPrompt = null;
   modelSetupVisible.value = false;
   pendingModelSetup.value = undefined;
   nextTick(() => autoResize());
@@ -217,6 +216,8 @@ onMounted(() => {
   if (chatStore.messages.length) {
     nextTick(scrollToBottom);
   }
+  autoResize();
+  if (inputText.value) nextTick(() => inputRef.value?.focus());
 });
 
 onUnmounted(() => {
@@ -224,19 +225,6 @@ onUnmounted(() => {
   window.removeEventListener("resize", onWindowResize);
   window.removeEventListener("microclaw:clear-compose", clearComposeInput);
 });
-
-// Pre-fill input from pending prompt
-watch(
-  () => chatStore.pendingPrompt,
-  (prompt) => {
-    if (prompt) {
-      inputText.value = prompt;
-      chatStore.pendingPrompt = null;
-      nextTick(() => autoResize());
-    }
-  },
-  { immediate: true },
-);
 
 watch(
   currentDraft,

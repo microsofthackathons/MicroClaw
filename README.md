@@ -27,6 +27,7 @@ MicroClaw is designed to remove the usual Windows setup friction around OpenClaw
 - **Only the LLM is bring-your-own**: the user supplies the model endpoint, API key, and model name; the rest of the stack is installed and configured by MicroClaw
 - **Fast path on first launch**: if no provider is configured, the app opens a setup wizard that asks only for model credentials; if `MODEL_*` values already exist in `.env`, MicroClaw can auto-configure them
 - **Recommended tasks on day one**: the home screen ships with starter task cards and prompt suggestions so users can begin with concrete tasks instead of a blank chat box
+- **Personal goals per agent**: add, edit and complete persistent todos in chat or the sidebar's Goals page. Choose a category to create a goal; reminders are optional. One-time reminders use ordinary messages while the desktop app is running. See [Todo behavior and delivery](plugins/microclaw-todos/README.md).
 - **Preloaded capability surface**: bundled OpenClaw skills plus 6 managed skills are included in the default Windows experience; availability depends on each skill's platform, dependencies and configuration, and specialist agents add their own skills on demand
 
 ### Built-In Trust

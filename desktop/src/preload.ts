@@ -141,7 +141,8 @@ contextBridge.exposeInMainWorld("openclaw", {
       ipcRenderer.invoke("chat:send-message", { sessionKey, message, attachments }),
 
     /** Load chat history for a session. */
-    loadHistory: (sessionKey: string) => ipcRenderer.invoke("chat:load-history", { sessionKey }),
+    loadHistory: (sessionKey: string, options?: { toolResultMaxChars?: number }) =>
+      ipcRenderer.invoke("chat:load-history", { sessionKey, ...options }),
     observeSession: (sessionKey: string | null) =>
       ipcRenderer.invoke("chat:observe-session", { sessionKey }),
     onSessionUpdate: (callback: (payload: { sessionKey: string }) => void) => {
@@ -216,6 +217,14 @@ contextBridge.exposeInMainWorld("openclaw", {
   },
 
   // --- Cron / Scheduled Tasks ---
+  todos: {
+    list: (agentId: string) => ipcRenderer.invoke("todos:list", agentId),
+    add: (params: import("./todos/types").TodoAdd) => ipcRenderer.invoke("todos:add", params),
+    update: (params: import("./todos/types").TodoUpdate) =>
+      ipcRenderer.invoke("todos:update", params),
+    delete: (params: import("./todos/types").TodoDelete) =>
+      ipcRenderer.invoke("todos:delete", params),
+  },
   cron: {
     list: () => ipcRenderer.invoke("cron:list"),
   },
