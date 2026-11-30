@@ -192,6 +192,7 @@ type UpdateCheckResult =
     };
 
 interface OpenClawAPI {
+  todos: import("../src/todos/types").TodoAPI;
   readonly features: {
     readonly githubCopilot: boolean;
     readonly performance?: boolean;
@@ -273,7 +274,7 @@ interface OpenClawAPI {
     onSessionUpdate(callback: (payload: { sessionKey: string }) => void): () => void;
     isConnected(): Promise<boolean>;
     sendMessage(sessionKey: string, message: string, attachments?: ChatAttachment[]): Promise<unknown>;
-    loadHistory(sessionKey: string): Promise<import("../src/chat-run-lifecycle").ChatHistoryResult>;
+    loadHistory(sessionKey: string, options?: { toolResultMaxChars?: number }): Promise<import("../src/chat-run-lifecycle").ChatHistoryResult>;
     listSessionTitles(keys: string[]): Promise<{ titles: Record<string, string> }>;
     generateSessionTitle(sessionKey: string): Promise<string | null>;
     abort(sessionKey: string): Promise<void>;

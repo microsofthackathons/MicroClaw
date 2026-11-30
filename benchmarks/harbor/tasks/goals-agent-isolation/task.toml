@@ -1,0 +1,21 @@
+schema_version = "1.4"
+
+[task]
+name = "microclaw/goals-agent-isolation"
+description = "G03: same-agent cross-conversation persistence and cross-agent Todo isolation with a real model."
+keywords = ["microclaw", "goals", "todo", "isolation", "windows", "live-model"]
+
+[metadata]
+execution = "scripted-ui"
+status = "requires-live-model"
+
+[agent]
+timeout_sec = 2400
+
+[verifier]
+timeout_sec = 30
+environment_mode = "shared"
+
+[environment]
+os = "windows"
+network_mode = "public"

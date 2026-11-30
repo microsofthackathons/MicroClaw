@@ -1724,6 +1724,44 @@ describe("useChatStore — stale stream recovery", () => {
       expect(store.sessionTitleRefreshRevision).toBe(initialTitleRefreshRevision + 2);
     });
   });
+  it.each(["inject-reminder", "microclaw-todo:reminder"])(
+    "loads %s history without generating a model-backed title",
+    async (runId) => {
+      mockGenerateSessionTitle.mockClear();
+      mockLoadHistory.mockClear();
+      const store = useChatStore();
+      store.sessionKey = "main";
+      store.resolvedSessionKey = "agent:main:main";
+      store.handleChatEvent({
+        runId,
+        sessionKey: "agent:main:main",
+        state: "final",
+        message: { role: "assistant", content: "Todo reminder" },
+      } as ChatEventPayload);
+      await vi.waitFor(() => expect(mockLoadHistory).toHaveBeenCalled());
+      expect(mockGenerateSessionTitle).not.toHaveBeenCalled();
+    },
+  );
+  it.each(["inject-reminder", "microclaw-todo:reminder"])(
+    "does not interrupt an active response when %s arrives",
+    (runId) => {
+      mockGenerateSessionTitle.mockClear();
+      const store = useChatStore();
+      store.sessionKey = "main";
+      store.resolvedSessionKey = "agent:main:main";
+      store.streaming = true;
+      store.streamText = "Still working";
+      store.handleChatEvent({
+        runId,
+        sessionKey: "agent:main:main",
+        state: "final",
+        message: { role: "assistant", content: "Todo reminder" },
+      } as ChatEventPayload);
+      expect(store.streaming).toBe(true);
+      expect(store.streamText).toBe("Still working");
+      expect(mockGenerateSessionTitle).not.toHaveBeenCalled();
+    },
+  );
 
   it("handleChatEvent clears lastStreamEventAt on aborted", () => {
     const store = useChatStore();

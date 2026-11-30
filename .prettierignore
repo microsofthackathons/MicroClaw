@@ -58,3 +58,8 @@ plugins/openclaw-weixin/
 # Top-level legal / generated text
 LICENSE
 NOTICE
+
+# Private/generated Goals acceptance artifacts
+benchmarks/harbor/.venv/
+benchmarks/harbor/.work/
+benchmarks/harbor/reports/

@@ -1,0 +1,28 @@
+{
+  "schema": 1,
+  "task": "goals-chat-lifecycle",
+  "kind": "lifecycle",
+  "agentIds": ["main"],
+  "titleSuffix": "报销材料",
+  "updatedSuffix": "差旅报销材料",
+  "allowedTools": ["todo_list", "todo_add", "todo_update", "todo_delete"],
+  "routingTools": ["dispatch_action", "tool_search", "tool_describe"],
+  "requiredCheckpoints": [
+    "isolated",
+    "initial",
+    "created",
+    "listed",
+    "updated",
+    "completed",
+    "deleted",
+    "goals-final",
+    "cleanup"
+  ],
+  "turns": [
+    { "name": "created", "agentId": "main", "operation": "create" },
+    { "name": "listed", "agentId": "main", "operation": "list" },
+    { "name": "updated", "agentId": "main", "operation": "update" },
+    { "name": "completed", "agentId": "main", "operation": "complete" },
+    { "name": "deleted", "agentId": "main", "operation": "delete" }
+  ]
+}

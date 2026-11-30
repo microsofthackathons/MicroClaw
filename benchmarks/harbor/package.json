@@ -1,0 +1,16 @@
+{
+  "name": "microclaw-harbor-bench",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "test": "node --test tests/*.test.mjs support/credentials/tests/*.test.mjs",
+    "check": "node runtime/config.mjs check",
+    "init": "node runtime/config.mjs init"
+  },
+  "dependencies": {
+    "playwright": "1.64.1"
+  },
+  "devDependencies": {
+    "pngjs": "7.0.0"
+  }
+}

@@ -1,0 +1,28 @@
+{
+  "schema": 1,
+  "task": "goals-agent-isolation",
+  "kind": "isolation",
+  "agentIds": ["main", "office-artisan"],
+  "titleSuffix": "报销材料",
+  "otherSuffix": "会议纪要",
+  "allowedTools": ["todo_list", "todo_add", "todo_update", "todo_delete"],
+  "routingTools": ["dispatch_action", "tool_search", "tool_describe"],
+  "requiredCheckpoints": [
+    "isolated",
+    "initial",
+    "a-created",
+    "a-new-session",
+    "b-created",
+    "b-listed",
+    "cross-agent-denied",
+    "goals-final",
+    "cleanup"
+  ],
+  "turns": [
+    { "name": "a-created", "agentId": "main", "operation": "create" },
+    { "name": "a-new-session", "agentId": "main", "operation": "list" },
+    { "name": "b-created", "agentId": "office-artisan", "operation": "create-other" },
+    { "name": "b-listed", "agentId": "office-artisan", "operation": "list-other" },
+    { "name": "cross-agent-denied", "agentId": "office-artisan", "operation": "deny-cross-agent" }
+  ]
+}

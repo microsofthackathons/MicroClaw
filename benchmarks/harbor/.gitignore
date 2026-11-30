@@ -1,0 +1,6 @@
+.venv/
+.work/
+reports/
+node_modules/
+__pycache__/
+*.local.json

@@ -1,0 +1,21 @@
+schema_version = "1.4"
+
+[task]
+name = "microclaw/goals-chat-lifecycle"
+description = "G01: real-model personal Todo creation, reading, editing, completion and deletion through chat."
+keywords = ["microclaw", "goals", "todo", "windows", "live-model"]
+
+[metadata]
+execution = "scripted-ui"
+status = "requires-live-model"
+
+[agent]
+timeout_sec = 2400
+
+[verifier]
+timeout_sec = 30
+environment_mode = "shared"
+
+[environment]
+os = "windows"
+network_mode = "public"

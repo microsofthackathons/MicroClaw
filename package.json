@@ -8,6 +8,7 @@
     "test:perf": "node --test scripts/performance/*.test.mjs",
     "test": "npm test --prefix desktop && npm test --prefix desktop/renderer",
     "test:main": "npm test --prefix desktop",
+    "test:todos": "npm run test:todos --prefix desktop",
     "test:renderer": "npm test --prefix desktop/renderer",
     "lint": "npm run lint --prefix desktop && npm run lint --prefix desktop/renderer && npm run lint:weixin --prefix desktop",
     "lint:main": "npm run lint --prefix desktop",

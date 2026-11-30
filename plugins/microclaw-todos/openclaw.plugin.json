@@ -1,0 +1,9 @@
+{
+  "id": "microclaw-todos",
+  "name": "MicroClaw Todos",
+  "version": "0.1.0",
+  "description": "Personal, persistent todos scoped to each agent, with plain-text reminders.",
+  "activation": { "onStartup": true },
+  "configSchema": { "type": "object", "additionalProperties": false, "properties": {} },
+  "contracts": { "tools": ["todo_list", "todo_add", "todo_update", "todo_delete"] }
+}
