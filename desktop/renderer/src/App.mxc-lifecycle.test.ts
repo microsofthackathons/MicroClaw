@@ -935,6 +935,62 @@ describe("App MXC loading gate with the real Gateway store", () => {
     expect(wrapper.findComponent(GatewayLoading).exists()).toBe(false);
   });
 
+  it("uses one permission dialog for system and command queues without crossing decision protocols", async () => {
+    let systemChanged!: Parameters<OpenClawAPI["systemApprovals"]["onChanged"]>[0];
+    vi.spyOn(window.openclaw.systemApprovals, "onChanged").mockImplementation((callback) => {
+      systemChanged = callback;
+      return vi.fn();
+    });
+    const systemRespond = vi
+      .spyOn(window.openclaw.systemApprovals, "respond")
+      .mockResolvedValue(undefined);
+    await mountReadyApp();
+    systemChanged({
+      revision: 1,
+      connected: true,
+      unavailable: false,
+      requests: [
+        {
+          id: "system-agent:bookkeeper",
+          reviewToken: "review-bookkeeper",
+          description: "创建账房先生",
+          proposalHash: "a".repeat(64),
+          agentId: "main",
+          state: "pending",
+          createdAtMs: Date.now(),
+          expiresAtMs: Date.now() + 600_000,
+        },
+      ],
+    });
+    await flushPromises();
+    expect(wrapper.findAllComponents(PermissionDialog)).toHaveLength(1);
+    expect(wrapper.getComponent(PermissionDialog).props("request")?.type).toBe("system-approval");
+    await approvalRequest(permission("command-first"));
+    await flushPromises();
+    expect(wrapper.findAllComponents(PermissionDialog)).toHaveLength(1);
+    expect(wrapper.getComponent(PermissionDialog).props("request")?.type).toBe("mxc-approval");
+    wrapper.getComponent(PermissionDialog).vm.$emit("respond", "deny");
+    await flushPromises();
+    expect(window.openclaw.windowsNodeMxc.respondApproval).toHaveBeenCalledWith({
+      requestId: "command-first",
+      decision: "deny",
+    });
+    expect(systemRespond).not.toHaveBeenCalled();
+    expect(wrapper.getComponent(PermissionDialog).props("request")?.type).toBe("system-approval");
+    wrapper.getComponent(PermissionDialog).vm.$emit("systemRespond", {
+      id: "system-agent:bookkeeper",
+      reviewToken: "review-bookkeeper",
+      decision: "allow-once",
+    });
+    await flushPromises();
+    expect(systemRespond).toHaveBeenCalledExactlyOnceWith({
+      id: "system-agent:bookkeeper",
+      reviewToken: "review-bookkeeper",
+      decision: "allow-once",
+    });
+    expect(window.openclaw.windowsNodeMxc.respondApproval).toHaveBeenCalledTimes(1);
+  });
+
   it("does not attach another conversation's global approval to the selected live tool list", async () => {
     status.gatewayGeneration = "activity-generation";
     const { chat } = await mountReadyApp();

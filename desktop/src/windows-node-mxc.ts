@@ -701,13 +701,20 @@ export function applyWindowsNodeCommandPolicy(
   nodeId: string,
 ): Record<string, unknown> {
   const config = structuredClone(source);
-  const exec = buildWindowsNodeMxcToolPolicy(nodeId).exec;
+  const exec = asRecord(buildWindowsNodeMxcToolPolicy(nodeId).exec);
+  const pinExec = (value: unknown) => {
+    const pinned = { ...asRecord(value), ...exec };
+    // OpenClaw's mode shorthand overrides security/ask. The app-owned policy
+    // uses explicit fields, so retaining a preset would undo this application.
+    delete pinned.mode;
+    return pinned;
+  };
   const globalTools = asRecord(config.tools);
-  config.tools = { ...globalTools, exec: { ...asRecord(globalTools.exec), ...asRecord(exec) } };
+  config.tools = { ...globalTools, exec: pinExec(globalTools.exec) };
   const agents = asRecord(config.agents);
   for (const { config: agent } of readAgentRoster(agents)) {
     const tools = asRecord(agent.tools);
-    agent.tools = { ...tools, exec: { ...asRecord(tools.exec), ...asRecord(exec) } };
+    agent.tools = { ...tools, exec: pinExec(tools.exec) };
   }
   config.agents = agents;
   const gateway = asRecord(config.gateway);
@@ -973,7 +980,8 @@ export function restoreWindowsNodeMxcGatewayPolicy(
   return config;
 }
 
-export function validateWindowsNodeMxcGatewayPolicy(
+/** Shared effective command-route validation for host and MXC containment modes. */
+export function validateWindowsNodeCommandPolicy(
   config: unknown,
   nodeId: string,
   _expectedState: Exclude<WindowsNodeMxcGatewayPolicyState, "drift"> | "either" = "active",
@@ -1001,18 +1009,27 @@ export function validateWindowsNodeMxcGatewayPolicy(
   if (list.length === 0) blockers.push("No agents are configured for node command routing");
 
   const expectedExec = asRecord(buildWindowsNodeMxcToolPolicy(nodeId).exec);
-  const validateExec = (value: unknown, label: string) => {
+  const globalExec = asRecord(asRecord(root.tools).exec);
+  const validateExec = (value: unknown, label: string, inherited: Record<string, unknown> = {}) => {
     const exec = asRecord(value);
+    // OpenClaw resolves each exec field as agent ?? global. A newly created
+    // agent normally inherits the pinned global route without its own tools
+    // block. Validate that effective route, not a duplicated config shape.
+    // A non-null mode takes precedence over security/ask in OpenClaw; none of
+    // its presets implements our required ask="always" dispatch-proof policy.
     if (
+      (value !== undefined &&
+        (value === null || typeof value !== "object" || Array.isArray(value))) ||
+      (exec.mode !== undefined && exec.mode !== null) ||
       Object.entries(expectedExec).some(
-        ([field, expected]) => !isDeepStrictEqual(exec[field], expected),
+        ([field, expected]) => !isDeepStrictEqual(exec[field] ?? inherited[field], expected),
       )
     )
       blockers.push(`${label} does not route command execution through the app-owned Windows node`);
   };
-  validateExec(asRecord(root.tools).exec, "Global Gateway tool policy");
+  validateExec(globalExec, "Global Gateway tool policy");
   for (const { id, config: entry } of list) {
-    validateExec(asRecord(entry.tools).exec, `Agent "${id}"`);
+    validateExec(asRecord(entry.tools).exec, `Agent "${id}"`, globalExec);
   }
 
   const gateway =
@@ -1037,6 +1054,9 @@ export function validateWindowsNodeMxcGatewayPolicy(
   return { ready: blockers.length === 0, blockers, warnings };
 }
 
+// Existing MXC callers retain their API; there is only one validation owner.
+export { validateWindowsNodeCommandPolicy as validateWindowsNodeMxcGatewayPolicy };
+
 function asRecord(value: unknown): Record<string, unknown> {
   return value && typeof value === "object" && !Array.isArray(value)
     ? (value as Record<string, unknown>)
@@ -1047,8 +1067,8 @@ export function getWindowsNodeMxcGatewayPolicyState(
   config: unknown,
   nodeId: string,
 ): WindowsNodeMxcGatewayPolicyState {
-  if (validateWindowsNodeMxcGatewayPolicy(config, nodeId, "active").ready) return "active";
-  if (validateWindowsNodeMxcGatewayPolicy(config, nodeId, "locked").ready) return "locked";
+  if (validateWindowsNodeCommandPolicy(config, nodeId, "active").ready) return "active";
+  if (validateWindowsNodeCommandPolicy(config, nodeId, "locked").ready) return "locked";
   return "drift";
 }
 

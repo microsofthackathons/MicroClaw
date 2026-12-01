@@ -459,7 +459,7 @@ async function inspectWindowsNodeMxcState(
         "The bundled node does not hold an active generation- and policy-bound activation lease",
       );
     }
-  } else if (activationLease?.mode === "active") {
+  } else if (gatewayPolicyState === "locked" && activationLease?.mode === "active") {
     blockers.push("The bundled node retained an active lease while the Gateway policy is locked");
   }
 

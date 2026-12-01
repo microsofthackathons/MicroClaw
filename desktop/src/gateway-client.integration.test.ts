@@ -122,6 +122,28 @@ describe("GatewayClient WebSocket transport", () => {
     await vi.waitFor(() => expect(onEvent).toHaveBeenCalledExactlyOnceWith(event));
   });
 
+  it("ignores late socket events after an immediate stop and restart", async () => {
+    const retired = client["ws"]!;
+    client.stop();
+    client.start();
+    retired.emit(
+      "message",
+      Buffer.from(
+        JSON.stringify({
+          type: "event",
+          event: "openclaw.approval.requested",
+          payload: { id: "old" },
+        }),
+      ),
+    );
+    retired.emit("close", 1000, Buffer.from("late close"));
+    await vi.waitFor(() => expect(onConnected).toHaveBeenCalledTimes(2), { timeout: 5000 });
+    expect(onEvent).not.toHaveBeenCalled();
+    expect(onDisconnected).not.toHaveBeenCalled();
+    expect(client.connected).toBe(true);
+    await expect(client.request("echo", { current: true })).resolves.toEqual({ current: true });
+  });
+
   it("rejects pending requests on disconnect and exchanges messages after reconnecting", async () => {
     const pending = client.request("never.reply", {}, 3_000);
     const rejected = expect(pending).rejects.toThrow("disconnected");

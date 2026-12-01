@@ -1,11 +1,42 @@
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
-import { mount } from "@vue/test-utils";
+import { flushPromises, mount } from "@vue/test-utils";
 import { describe, expect, it, vi } from "vitest";
 import { setLocale } from "@/i18n";
 import PermissionDialog from "./PermissionDialog.vue";
 
 describe("PermissionDialog", () => {
+  it("keeps modal keyboard focus inside the unified dialog without approving on Escape", async () => {
+    const previous = document.createElement("button");
+    document.body.append(previous);
+    previous.focus();
+    const wrapper = mount(PermissionDialog, {
+      attachTo: document.body,
+      props: {
+        request: {
+          requestId: "focus",
+          type: "mxc-approval",
+          command: "hostname.exe",
+          allowedDecisions: ["deny", "allow-once"],
+        },
+      },
+    });
+    try {
+      await flushPromises();
+      const card = wrapper.get(".perm-card");
+      expect(document.activeElement).toBe(card.element);
+      await card.trigger("keydown", { key: "Tab" });
+      expect(document.activeElement).toBe(wrapper.get(".perm-close").element);
+      await wrapper.get(".perm-close").trigger("keydown", { key: "Tab", shiftKey: true });
+      expect(document.activeElement).toBe(wrapper.findAll(".perm-actions button")[1].element);
+      await card.trigger("keydown", { key: "Escape" });
+      expect(wrapper.emitted("respond")).toBeUndefined();
+    } finally {
+      wrapper.unmount();
+    }
+    expect(document.activeElement).toBe(previous);
+    previous.remove();
+  });
   it("disables all decisions and suppresses timeout submissions while a decision is applying", async () => {
     vi.useFakeTimers();
     const wrapper = mount(PermissionDialog, {

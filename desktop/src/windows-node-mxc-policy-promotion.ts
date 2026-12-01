@@ -1,4 +1,4 @@
-import { validateWindowsNodeMxcGatewayPolicy, type AgentToolsBackup } from "./windows-node-mxc";
+import { validateWindowsNodeCommandPolicy, type AgentToolsBackup } from "./windows-node-mxc";
 import { readAgentRoster } from "./agent-roster";
 import { isDeepStrictEqual } from "node:util";
 
@@ -140,10 +140,10 @@ async function probeAgentDatabaseReadiness(
   }
 }
 
-export function attestWindowsNodeMxcGatewaySnapshot(
+export function attestWindowsNodeGatewaySnapshot(
   snapshot: GatewayConfigSnapshot,
   nodeId: string,
-  expectedPolicy: "locked" | "active" | "either",
+  expectedPolicy: "locked" | "active" | "either" = "active",
 ): {
   config: Record<string, unknown>;
   hash: string;
@@ -162,7 +162,7 @@ export function attestWindowsNodeMxcGatewaySnapshot(
   if (configRevisionHash !== appliedConfigHash) {
     throw new Error("Gateway persisted policy has not been applied to the active runtime");
   }
-  const policy = validateWindowsNodeMxcGatewayPolicy(snapshot.config, nodeId, expectedPolicy);
+  const policy = validateWindowsNodeCommandPolicy(snapshot.config, nodeId, expectedPolicy);
   if (!policy.ready) {
     throw new Error(
       `Gateway ${expectedPolicy} policy attestation failed: ${policy.blockers.join("; ")}`,
@@ -175,6 +175,8 @@ export function attestWindowsNodeMxcGatewaySnapshot(
     appliedConfigHash,
   };
 }
+
+export { attestWindowsNodeGatewaySnapshot as attestWindowsNodeMxcGatewaySnapshot };
 
 export async function promoteWindowsNodeMxcPolicy(
   options: WindowsNodeMxcPolicyPromotionOptions,
@@ -204,7 +206,7 @@ export async function promoteWindowsNodeMxcPolicy(
 async function readAppliedSnapshot(
   options: GenerationBoundGatewayOptions,
   expectedPolicy: "locked" | "active" | "either",
-): Promise<ReturnType<typeof attestWindowsNodeMxcGatewaySnapshot>> {
+): Promise<ReturnType<typeof attestWindowsNodeGatewaySnapshot>> {
   assertCurrent(options);
   const snapshot = await requestGatewaySafely<GatewayConfigSnapshot>(
     options,
@@ -213,7 +215,7 @@ async function readAppliedSnapshot(
     "config snapshot request",
   );
   assertCurrent(options);
-  return attestWindowsNodeMxcGatewaySnapshot(snapshot, options.nodeId, expectedPolicy);
+  return attestWindowsNodeGatewaySnapshot(snapshot, options.nodeId, expectedPolicy);
 }
 
 async function requestGatewaySafely<T>(

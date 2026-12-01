@@ -326,6 +326,8 @@ import {
   todoPluginEnabled,
 } from "./todos/runtime";
 import { registerTodoIpc } from "./todos/ipc";
+import { SystemApprovalService } from "./system-approvals/service";
+import { registerSystemApprovalIpc } from "./system-approvals/ipc";
 import { TodoDispatcher } from "./todos/dispatcher";
 import {
   inspectWindowsNodeMxcHooksStatus,
@@ -348,12 +350,11 @@ import {
   WeixinQrSession,
 } from "./weixin-connection";
 import {
-  attestWindowsNodeMxcGatewaySnapshot,
+  attestWindowsNodeGatewaySnapshot,
   promoteWindowsNodeMxcPolicy,
   type GatewayConfigSnapshot,
 } from "./windows-node-mxc-policy-promotion";
 import { startAfterGatewayRpcReady } from "./gateway-rpc-readiness";
-import { describeWindowsNodeCommandPolicyMismatch } from "./windows-node-command-policy-diagnostics";
 import { waitForGatewayHttpReadiness } from "./gateway-http-readiness";
 import {
   updateWindowsNodeInstructions,
@@ -538,6 +539,10 @@ const RENDERER_WRITABLE_SETTING_KEYS = new Set([
 let mainWindow: BrowserWindow | null = null;
 let gatewayProcess: ChildProcess | null = null;
 let gwClient: GatewayClient | null = null;
+const systemApprovals = new SystemApprovalService(
+  () => gwClient,
+  (snapshot) => sendToWindow(mainWindow, "system-approvals:changed", snapshot),
+);
 const todoDispatcher = new TodoDispatcher(() => gwClient);
 let gatewayPort = 0;
 let gatewayToken = "";
@@ -620,7 +625,6 @@ const sessionModelService = new SessionModelService({
   restartGateway: async () => {
     await restartManagedGateway(
       "Recovering an uncertain session model selection without retrying it",
-      false,
       () => stopGatewayForSecurityTransition(gatewayPort),
     );
     const deadline = Date.now() + GATEWAY_READY_TIMEOUT_MS;
@@ -812,7 +816,7 @@ async function withWindowsNodeMxcModelUpdate<T>(
             const saved = structuredClone(readConfig());
             await stopGatewayForSecurityTransition(gatewayPort);
             windowsNodeMxcActivationInProgress = false;
-            await runAutomaticWindowsNodeMxcReadiness(undefined, false);
+            await runAutomaticWindowsNodeMxcReadiness({ releaseIngressOnSuccess: false });
             assertWindowsNodeMxcModelAndPluginSettingsUnchanged(saved, readConfig());
             client = gwClient;
             generation = gatewayGenerationId;
@@ -1932,7 +1936,7 @@ function assertTrustedRendererIpc(event: IpcMainInvokeEvent): void {
       packagedIndexPath: PACKAGED_RENDERER_INDEX_PATH,
     })
   ) {
-    throw new Error("Windows Node + MXC activation requires the trusted MicroClaw renderer");
+    throw new Error("This operation requires the trusted MicroClaw renderer");
   }
 }
 
@@ -4348,12 +4352,17 @@ function assertWindowsNodeMxcSmokePassed(
 }
 
 async function runAutomaticWindowsNodeMxcReadiness(
-  preparedContainment?: PreparedWindowsNodeMxcContainment,
-  releaseIngressOnSuccess = true,
+  options: {
+    preparedContainment?: PreparedWindowsNodeMxcContainment;
+    releaseIngressOnSuccess?: boolean;
+    replaceGateway?: (start: () => Promise<void>) => Promise<void>;
+  } = {},
 ): Promise<WindowsNodeMxcRuntimeStatus> {
   if (windowsNodeMxcActivationInProgress) {
     throw new Error("Windows Node + MXC activation is already in progress");
   }
+  let preparedContainment = options.preparedContainment;
+  const releaseIngressOnSuccess = options.releaseIngressOnSuccess ?? true;
   let activeGeneration = "";
   return runWindowsNodeMxcAutomaticTransition({
     setPhase: setWindowsNodeMxcLifecycleState,
@@ -4380,7 +4389,9 @@ async function runAutomaticWindowsNodeMxcReadiness(
       };
     },
     startLockedGeneration: async () => {
-      await startGatewayWithWindowsNodeMxcPolicy("locked", preparedContainment);
+      const start = () => startGatewayWithWindowsNodeMxcPolicy("locked", preparedContainment);
+      if (options.replaceGateway) await options.replaceGateway(start);
+      else await start();
       const lockedGeneration = gatewayGenerationId;
       await waitForBundledWindowsNodeGeneration(lockedGeneration);
       const status = await waitForWindowsNodeMxcBaseReady(lockedGeneration, "locked", false);
@@ -5689,13 +5700,9 @@ async function failClosedWindowsNodeMxc(reason: string): Promise<void> {
 
 async function restartManagedGateway(
   reason: string,
-  allowDuringSecurityTransition = false,
   stopProcess: () => void | Promise<void> = () => stopGatewayProcessGracefully(reason),
 ): Promise<void> {
   if (explicitQuitRequested) throw new Error("Gateway restart is blocked while quitting");
-  if (windowsNodeMxcSecurityTransitionInProgress && !allowDuringSecurityTransition) {
-    throw new Error("Gateway restart is blocked during a Windows Node + MXC lifecycle operation");
-  }
   const startedAt = Date.now();
   const previousGeneration = gatewayGenerationId;
   electronLifecycleDiagnostics.log("gateway-restart-requested", {
@@ -5703,38 +5710,70 @@ async function restartManagedGateway(
     previousGeneration,
     coalesced: gatewayRestartPromise !== null,
   });
-  console.info(`[restart] ${reason}`);
   if (gatewayRestartPromise) return gatewayRestartPromise;
-  const restart = (async () => {
-    gatewayRestarting = true;
-    setGatewayStatus("restarting");
-    sendToWindow(mainWindow, "gateway:ws-disconnected", reason);
-    mainWindow?.webContents.send("gateway:log", `[restart] ${reason}`);
-    try {
-      await hardRestartGateway({
-        stopClient: () => gwClient?.stop(),
-        stopProcess,
-        isPortOccupied: () => isGatewayPortOccupied(gatewayPort),
-        startGateway,
-        sleep: (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
-        timeoutMs: 8_000,
-        pollMs: 500,
-      });
-    } catch (error) {
-      setGatewayStatus("failed");
-      throw error;
-    } finally {
-      gatewayRestarting = false;
-      electronLifecycleDiagnostics.log("gateway-restart-complete", {
-        reason,
-        previousGeneration,
-        gatewayGeneration: gatewayGenerationId,
-        elapsedMs: Date.now() - startedAt,
-        status: gatewayStatus,
-      });
-      notifyRendererApplicationReady();
-    }
-  })();
+  const withContainment = isWindowsNodeMxcDesired();
+  console.info(`[restart] ${reason}`);
+  // Acquire the existing lifecycle owner before setting the restart flags.
+  // Settings, tray, recovery, and internal callers all take this same path.
+  const restart = windowsNodeMxcLifecycleOperations.run(
+    { kind: "restart" },
+    async () => {
+      gatewayRestarting = true;
+      setGatewayStatus("restarting");
+      sendToWindow(mainWindow, "gateway:ws-disconnected", reason);
+      mainWindow?.webContents.send("gateway:log", `[restart] ${reason}`);
+      const replaceGateway = (start: () => Promise<void>) =>
+        hardRestartGateway({
+          stopClient: () => {
+            systemApprovals.disconnect();
+            gwClient?.stop();
+          },
+          stopProcess,
+          isPortOccupied: () => isGatewayPortOccupied(gatewayPort),
+          startGateway: start,
+          sleep: (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
+          timeoutMs: 8_000,
+          pollMs: 500,
+        });
+      try {
+        if (withContainment) {
+          // Readiness owns ingress closure, proof renewal, activation, and
+          // fail-closed handling, including failures while replacing the process.
+          await runAutomaticWindowsNodeMxcReadiness({ replaceGateway });
+        } else {
+          closeWindowsNodeMxcIngress();
+          bundledWindowsNodeHost.revokeActivationLease();
+          await replaceGateway(startGateway);
+          await waitForBundledWindowsNodeGeneration(gatewayGenerationId);
+          setWindowsNodeMxcLifecycleState("idle");
+        }
+      } catch (error) {
+        setGatewayStatus("failed");
+        if (!withContainment) {
+          await failClosedWindowsNodeMxc(
+            `Gateway restart failed: ${error instanceof Error ? error.message : String(error)}`,
+          );
+        }
+        throw error;
+      } finally {
+        gatewayRestarting = false;
+      }
+    },
+    {
+      beforeStart: () => beginWindowsNodeMxcLifecycleOperation(),
+      afterSettled: () => {
+        endWindowsNodeMxcLifecycleOperation();
+        electronLifecycleDiagnostics.log("gateway-restart-complete", {
+          reason,
+          previousGeneration,
+          gatewayGeneration: gatewayGenerationId,
+          elapsedMs: Date.now() - startedAt,
+          status: gatewayStatus,
+        });
+        notifyRendererApplicationReady();
+      },
+    },
+  );
   gatewayRestartPromise = restart;
   try {
     await restart;
@@ -6686,6 +6725,17 @@ async function runGatewayStartup(
     const approvalCompatPath = app.isPackaged
       ? path.join(process.resourcesPath, "openclaw-approval-replay-compat.mjs")
       : path.join(__dirname, "..", "src", "openclaw-approval-replay-compat.mjs");
+    const approvalDisplayPath = app.isPackaged
+      ? path.join(process.resourcesPath, "openclaw-approval-display-compat.mjs")
+      : path.join(__dirname, "..", "src", "openclaw-approval-display-compat.mjs");
+    const approvalDisplayAvailable = fs.existsSync(approvalDisplayPath);
+    gwEnv.MICROCLAW_APPROVAL_DISPLAY = approvalDisplayAvailable ? "1" : "0";
+    const systemAgentInputPath = app.isPackaged
+      ? path.join(process.resourcesPath, "openclaw-system-agent-input-compat.mjs")
+      : path.join(__dirname, "..", "src", "openclaw-system-agent-input-compat.mjs");
+    if (!fs.existsSync(systemAgentInputPath))
+      throw new Error("OpenClaw system agent input compatibility preload is missing");
+    gwEnv.MICROCLAW_SYSTEM_AGENT_INPUT_COMPAT = "1";
     const fsSafeCompatPath = app.isPackaged
       ? path.join(process.resourcesPath, "openclaw-fs-safe-compat.mjs")
       : path.join(__dirname, "..", "src", "openclaw-fs-safe-compat.mjs");
@@ -6740,6 +6790,9 @@ async function runGatewayStartup(
       pathToFileURL(fsSafeCompatPath).href,
       "--import",
       pathToFileURL(localModelCompatPath).href,
+      ...(approvalDisplayAvailable ? ["--import", pathToFileURL(approvalDisplayPath).href] : []),
+      "--import",
+      pathToFileURL(systemAgentInputPath).href,
       ...(nextApprovalProofContext || cronResumeFence
         ? ["--import", pathToFileURL(approvalCompatPath).href]
         : []),
@@ -7032,14 +7085,16 @@ async function completePostSpawnChannelStartup(
 
 function connectGatewayWs(): void {
   if (explicitQuitRequested || gatewayStopPromise) return;
+  systemApprovals.disconnect();
   stopBundledWindowsNodeHost();
   gwClient?.stop();
   postSpawnChannelCheck = null;
 
-  gwClient = new GatewayClient({
+  const client = new GatewayClient({
     port: gatewayPort,
     token: gatewayToken,
     supportsExecApprovals: true,
+    supportsSystemApprovals: true,
     beforeChatSend: requireEffectiveWindowsNodeMxc,
     onStartupRetry: (retryAfterMs) => {
       electronLifecycleDiagnostics.log(
@@ -7049,7 +7104,8 @@ function connectGatewayWs(): void {
       );
     },
     onConnected: () => {
-      if (explicitQuitRequested || gatewayStopPromise) return;
+      if (gwClient !== client || explicitQuitRequested || gatewayStopPromise) return;
+      systemApprovals.connect();
       console.log("[gateway-ws] connected");
       currentGatewayStartupTiming?.connected(gatewayGenerationId);
       wsAuthRestartInProgress = false;
@@ -7172,7 +7228,6 @@ function connectGatewayWs(): void {
               throw new Error("Managed Gateway generation changed before Windows node startup");
             }
           };
-          let lastCommandPolicyDiagnostic = "";
           const startup = startAfterGatewayRpcReady({
             probe: async (timeoutMs) => {
               assertCurrentGatewayGeneration();
@@ -7182,36 +7237,13 @@ function connectGatewayWs(): void {
                 timeoutMs,
               );
               assertCurrentGatewayGeneration();
-              if (expectedGatewayPolicy !== "host") {
-                attestWindowsNodeMxcGatewaySnapshot(
-                  snapshot,
-                  approvalProof.nodeId,
-                  expectedGatewayPolicy,
-                );
-              } else {
-                const config = snapshot.config;
-                const expectedConfig =
-                  config && typeof config === "object" && !Array.isArray(config)
-                    ? applyWindowsNodeCommandPolicy(
-                        config as Record<string, unknown>,
-                        approvalProof.nodeId,
-                      )
-                    : undefined;
-                if (!expectedConfig || JSON.stringify(expectedConfig) !== JSON.stringify(config)) {
-                  const diagnostic = JSON.stringify({
-                    gatewayGeneration: approvalProof.gatewayGeneration,
-                    nodeId: approvalProof.nodeId,
-                    ...describeWindowsNodeCommandPolicyMismatch(config, expectedConfig),
-                  });
-                  if (diagnostic !== lastCommandPolicyDiagnostic) {
-                    console.warn(
-                      `[command-consent] Gateway command consent routing mismatch: ${diagnostic}`,
-                    );
-                    lastCommandPolicyDiagnostic = diagnostic;
-                  }
-                  throw new Error("Gateway command consent routing is not effective");
-                }
-              }
+              // Both containment modes use the same effective route and
+              // applied-revision attestation. Inherited fields are valid.
+              attestWindowsNodeGatewaySnapshot(
+                snapshot,
+                approvalProof.nodeId,
+                expectedGatewayPolicy === "host" ? "active" : expectedGatewayPolicy,
+              );
             },
             isCurrent: () => {
               try {
@@ -7302,6 +7334,8 @@ function connectGatewayWs(): void {
       }
     },
     onDisconnected: (reason) => {
+      if (gwClient !== client) return;
+      systemApprovals.disconnect();
       activeModelSessions.clear();
       console.log(`[gateway-ws] disconnected: ${reason}`);
       const activeGeneration =
@@ -7347,6 +7381,8 @@ function connectGatewayWs(): void {
       }
     },
     onEvent: (evt) => {
+      if (gwClient !== client) return;
+      if (systemApprovals.handleEvent(evt)) return;
       if (
         forwardGatewaySessionUpdate(evt, (channel, payload) =>
           mainWindow?.webContents.send(channel, payload),
@@ -7457,7 +7493,8 @@ function connectGatewayWs(): void {
       }
     },
   });
-  gwClient.start();
+  gwClient = client;
+  client.start();
 }
 
 async function refreshGatewayGitHubCopilotAuthStatus(): Promise<void> {
@@ -7624,6 +7661,7 @@ const EXCLUDED_SKILL_IDS = new Set<string>([
 ]);
 
 function registerIpcHandlers(): void {
+  registerSystemApprovalIpc(ipcMain, systemApprovals, assertTrustedRendererIpc);
   // --- Gateway ---
   ipcMain.handle("gateway:get-port", () => gatewayPort);
   // gateway:get-token intentionally removed — the renderer does not need

@@ -94,6 +94,16 @@
             {{ t("settings.security") }}
           </button>
         </div>
+        <div
+          v-if="systemApprovals.unavailable.value && !systemApprovals.request.value"
+          class="app-security-alert"
+          role="alert"
+        >
+          <span>{{ t("systemApproval.unavailable") }}</span>
+          <button :disabled="systemApprovals.refreshing.value" @click="systemApprovals.refresh">
+            {{ t("systemApproval.refresh") }}
+          </button>
+        </div>
         <router-view />
       </main>
     </div>
@@ -156,9 +166,17 @@
 
   <!-- In-app permission dialog (replaces native OS dialog) -->
   <PermissionDialog
-    :request="currentPermission"
-    :responding="currentPermissionResponding"
+    :key="
+      approvalDialogRequest?.type === 'system-approval'
+        ? `system:${approvalDialogRequest.requestId}:${approvalDialogRequest.system?.reviewToken ?? ''}`
+        : 'permission'
+    "
+    :request="approvalDialogRequest"
+    :responding="approvalDialogResponding"
     @respond="handlePermissionResponse"
+    @system-respond="systemApprovals.respond"
+    @system-dismiss="systemApprovals.dismiss"
+    @system-refresh="systemApprovals.refresh"
   />
 </template>
 
@@ -169,6 +187,8 @@ import { ElMessage } from "element-plus";
 import SidePanel from "@/components/SidePanel.vue";
 import GatewayLoading from "@/components/GatewayLoading.vue";
 import PermissionDialog from "@/components/PermissionDialog.vue";
+import { useSystemApprovals } from "@/composables/useSystemApprovals";
+import type { PermissionDialogRequest } from "@/permission-dialog-types";
 import { useAgentStore } from "@/stores/agents";
 import { useGatewayStore } from "@/stores/gateway";
 import { useChatStore } from "@/stores/chat";
@@ -194,6 +214,7 @@ const taskStore = useTaskStore();
 const router = useRouter();
 const route = useRoute();
 const agentStore = useAgentStore();
+const systemApprovals = useSystemApprovals();
 type WindowsNodeMxcStatus = Awaited<ReturnType<typeof window.openclaw.windowsNodeMxc.getStatus>>;
 const windowsNodeMxcStatus = ref<WindowsNodeMxcStatus | null>(null);
 const lastKnownWindowsNodeMxcDesired = ref<boolean | null>(null);
@@ -401,6 +422,16 @@ const currentPermissionResponding = computed(() => {
       ].includes(windowsNodeMxcLifecycleState.value?.phase ?? "")),
   );
 });
+const approvalDialogRequest = computed<PermissionDialogRequest | null>(
+  () =>
+    currentPermission.value ??
+    (integrityDialogVisible.value || processingApprovals.value.size > 0
+      ? null
+      : systemApprovals.request.value),
+);
+const approvalDialogResponding = computed(() =>
+  currentPermission.value ? currentPermissionResponding.value : systemApprovals.responding.value,
+);
 function closeApproval(id: string, layer: "gateway" | "node" = "gateway") {
   const key = approvalKey(id, layer);
   processingApprovals.value.delete(key);

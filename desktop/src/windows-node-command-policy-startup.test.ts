@@ -39,7 +39,8 @@ describe("Windows Node command policy startup", () => {
     expect(preflight).toContain("preparedPersonas.config = pinned");
     expect(preflight).toContain("preparedPersonas.changed ||=");
     expect(source).toContain("persistAgentPersonas(preparedPersonas!.config)");
-    expect(source).toContain("Gateway command consent routing is not effective");
+    expect(source).toContain("attestWindowsNodeGatewaySnapshot(");
+    expect(source).not.toContain("JSON.stringify(expectedConfig) !== JSON.stringify(config)");
   });
 
   it("pins the default main agent created from an empty installation", () => {

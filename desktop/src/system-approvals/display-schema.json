@@ -1,0 +1,24 @@
+{
+  "contract": "microclaw.system-approval-display.v1",
+  "operations": {
+    "create-agent": {
+      "target": ["name", "agentId"],
+      "fields": { "workspace": "workspace", "role": "role", "model": "model" }
+    },
+    "create-team": { "target": [], "fields": { "workspaceRoot": "workspace", "prefix": "prefix" } },
+    "set-default-model": { "target": ["model"], "fields": { "agentId": "agent" } },
+    "config-set": { "target": ["path"], "fields": { "value": "value" } },
+    "config-unset": { "target": ["path"], "fields": {} },
+    "config-set-ref": { "target": ["path"], "fields": {} },
+    "setup": { "target": [], "fields": { "workspace": "workspace" } },
+    "plugin-install": { "target": ["spec"], "fields": {} },
+    "plugin-uninstall": { "target": ["pluginId"], "fields": {} },
+    "plugin-activate-artifact": {
+      "target": [],
+      "fields": { "path": "artifact", "sha256": "sha256" }
+    },
+    "gateway-start": { "target": [], "fields": {} },
+    "gateway-stop": { "target": [], "fields": {} },
+    "gateway-restart": { "target": [], "fields": {} }
+  }
+}

@@ -2,6 +2,7 @@ import type { WindowsNodeMxcRequestedMode } from "./windows-node-mxc-modes";
 
 export type WindowsNodeMxcLifecycleOperationDescriptor =
   | { kind: "startup" }
+  | { kind: "restart" }
   | {
       kind: "set-enabled";
       requestedMode: WindowsNodeMxcRequestedMode | "auto";
