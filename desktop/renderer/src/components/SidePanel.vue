@@ -40,17 +40,34 @@
         </div>
 
         <div class="sp-agent-avatar-list">
-          <button
+          <div
             v-for="agent in agentStore.agents"
             :key="agent.id"
-            class="sp-agent-avatar-item"
+            class="sp-agent-row"
             :class="{ active: agentStore.currentAgentId === agent.id }"
-            :title="agent.name"
-            @click="handleAgentSelect(agent.id)"
           >
-            <img class="sp-agent-avatar-img" :src="agent.avatar" :alt="agent.name" />
-            <span class="sp-agent-avatar-name">{{ agent.name }}</span>
-          </button>
+            <button
+              type="button"
+              class="sp-agent-avatar-item"
+              :title="agent.name"
+              @click="handleAgentSelect(agent.id)"
+            >
+              <img class="sp-agent-avatar-img" :src="agent.avatar" :alt="agent.name" />
+              <span class="sp-agent-avatar-name">{{ agent.name }}</span>
+            </button>
+            <button
+              v-if="agentStore.canDeleteAgent(agent.id)"
+              type="button"
+              class="sp-agent-delete"
+              :title="t('agentDelete.action', { name: agent.name })"
+              :aria-label="t('agentDelete.action', { name: agent.name })"
+              :disabled="!!deletingAgentId || !gatewayOnline"
+              :aria-busy="deletingAgentId === agent.id"
+              @click.stop="handleAgentDelete(agent.id)"
+            >
+              <IconTrash :size="16" />
+            </button>
+          </div>
         </div>
       </div>
     </Teleport>
@@ -182,7 +199,7 @@
 <script setup lang="ts">
 import { ref, computed, nextTick, onMounted, onUnmounted, watch } from "vue";
 import { useRouter, useRoute } from "vue-router";
-import { ElMessage } from "element-plus";
+import { ElMessage, ElMessageBox } from "element-plus";
 import { useGatewayStore } from "@/stores/gateway";
 import { useChatStore } from "@/stores/chat";
 import { useSessionStore } from "@/stores/sessions";
@@ -193,6 +210,7 @@ import IconChevronDown from "@/components/icons/IconChevronDown.vue";
 import IconClose from "@/components/icons/IconClose.vue";
 import IconReset from "@/components/icons/IconReset.vue";
 import IconPin from "@/components/icons/IconPin.vue";
+import IconTrash from "@/components/icons/IconTrash.vue";
 import WeixinConnectionShortcut from "@/components/WeixinConnectionShortcut.vue";
 
 const router = useRouter();
@@ -206,6 +224,7 @@ let titleRequestGeneration = 0;
 
 const chatExpanded = ref(true);
 const isAgentFlyoutOpen = ref(false);
+const deletingAgentId = ref<string | null>(null);
 const flyoutRef = ref<HTMLElement | null>(null);
 const brandTriggerRef = ref<HTMLElement | null>(null);
 const flyoutTop = ref(0);
@@ -375,6 +394,51 @@ async function clearSession(key: string) {
 }
 
 // ── Agent list ──
+async function handleAgentDelete(agentId: string) {
+  const agent = agentStore.agents.find((candidate) => candidate.id === agentId);
+  if (
+    !agent ||
+    deletingAgentId.value ||
+    !gatewayOnline.value ||
+    !agentStore.canDeleteAgent(agentId)
+  )
+    return;
+  deletingAgentId.value = agentId;
+  try {
+    try {
+      await ElMessageBox.confirm(
+        t("agentDelete.confirm", { name: agent.name, id: agent.id }),
+        t("agentDelete.title"),
+        {
+          type: "warning",
+          confirmButtonText: t("sidebar.delete"),
+          cancelButtonText: t("agentMarket.cancel"),
+          confirmButtonClass: "el-button--danger",
+        },
+      );
+    } catch {
+      return;
+    }
+    try {
+      await agentStore.deleteAgent(agentId);
+    } catch (error) {
+      ElMessage.error(
+        t("agentDelete.failed", { error: error instanceof Error ? error.message : String(error) }),
+      );
+      return;
+    }
+    chatStore.forgetDeletedAgent(agentId, agentStore.currentAgentId);
+    if (route.path === `/chat/${agentId}` || route.path === `/todos/${agentId}`) {
+      await router.replace(
+        `/${route.name === "todos" ? "todos" : "chat"}/${agentStore.currentAgentId}`,
+      );
+    }
+    ElMessage.success(t("agentDelete.success", { name: agent.name }));
+  } finally {
+    deletingAgentId.value = null;
+  }
+}
+
 function handleAgentSelect(agentId: string) {
   agentStore.selectAgent(agentId);
   if (route.name === "todos") router.push(`/todos/${agentId}`);
@@ -547,8 +611,15 @@ html.dark .sp-agent-flyout-add-btn:hover {
   padding-right: 2px;
 }
 
+.sp-agent-row {
+  display: flex;
+  align-items: center;
+  border-radius: 10px;
+}
+
 .sp-agent-avatar-item {
-  width: 100%;
+  flex: 1;
+  min-width: 0;
   border: none;
   border-radius: 10px;
   background: transparent;
@@ -561,19 +632,19 @@ html.dark .sp-agent-flyout-add-btn:hover {
   transition: background 0.15s;
 }
 
-.sp-agent-avatar-item:hover {
+.sp-agent-row:hover {
   background: #f7f2ee;
 }
 
-html.dark .sp-agent-avatar-item:hover {
+html.dark .sp-agent-row:hover {
   background: var(--bg-tertiary);
 }
 
-.sp-agent-avatar-item.active {
+.sp-agent-row.active {
   background: #efe8e1;
 }
 
-html.dark .sp-agent-avatar-item.active {
+html.dark .sp-agent-row.active {
   background: var(--bg-tertiary);
 }
 
@@ -583,6 +654,36 @@ html.dark .sp-agent-avatar-item.active {
   border-radius: 50%;
   object-fit: cover;
   flex-shrink: 0;
+}
+
+.sp-agent-delete {
+  display: grid;
+  place-items: center;
+  flex-shrink: 0;
+  width: 28px;
+  height: 28px;
+  margin-right: 6px;
+  border: none;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--text-muted);
+  cursor: pointer;
+}
+
+.sp-agent-delete:hover:not(:disabled) {
+  color: var(--danger, #c0392b);
+  background: var(--bg-chat-hover);
+}
+
+.sp-agent-delete:focus-visible,
+.sp-agent-avatar-item:focus-visible {
+  outline: 2px solid var(--text-secondary);
+  outline-offset: -2px;
+}
+
+.sp-agent-delete:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
 }
 
 .sp-agent-avatar-name {

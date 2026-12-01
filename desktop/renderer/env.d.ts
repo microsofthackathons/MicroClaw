@@ -303,6 +303,7 @@ interface OpenClawAPI {
     list(): Promise<{ jobs?: unknown[] }>;
   };
   agents: {
+    delete(agentId: string): Promise<{ agentId: string }>;
     list(): Promise<{ agents?: { id: string; name: string; description?: string }[] }>;
     add(agentId: string): Promise<{
       agents: { id: string; name: string; description?: string }[];

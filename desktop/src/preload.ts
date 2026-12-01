@@ -234,6 +234,7 @@ contextBridge.exposeInMainWorld("openclaw", {
     list: () => ipcRenderer.invoke("agents:list"),
     add: (agentId: string) => ipcRenderer.invoke("agents:add", agentId),
     remove: (agentId: string) => ipcRenderer.invoke("agents:remove", agentId),
+    delete: (agentId: string) => ipcRenderer.invoke("agents:delete", agentId),
   },
 
   // --- Channels ---

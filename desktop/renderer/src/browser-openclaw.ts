@@ -234,6 +234,13 @@ export function createBrowserOpenClawMock(): OpenClawAPI {
       set: noopAsync,
     },
     agents: {
+      delete: async (agentId) => {
+        if (agentId === "main") throw new Error("The main assistant cannot be deleted");
+        const index = browserAgentRoster.findIndex((agent) => agent.id === agentId);
+        if (index < 0) throw new Error("Agent not found");
+        browserAgentRoster.splice(index, 1);
+        return { agentId };
+      },
       list: async () => browserAgentsSnapshot(),
       add: async (agentId) => {
         if (!browserAgentRoster.some((agent) => agent.id === agentId)) {

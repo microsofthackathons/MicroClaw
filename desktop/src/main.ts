@@ -328,6 +328,7 @@ import {
 import { registerTodoIpc } from "./todos/ipc";
 import { SystemApprovalService } from "./system-approvals/service";
 import { registerSystemApprovalIpc } from "./system-approvals/ipc";
+import { registerAgentDeletionIpc } from "./agent-deletion";
 import { TodoDispatcher } from "./todos/dispatcher";
 import {
   inspectWindowsNodeMxcHooksStatus,
@@ -8500,6 +8501,21 @@ function registerIpcHandlers(): void {
   });
 
   // --- Agents ---
+  registerAgentDeletionIpc(ipcMain, {
+    assertTrusted: assertTrustedRendererIpc,
+    getGateway: () => gwClient,
+    beginChange: () => {
+      if (commandConsentUpdating) throw new Error("Command consent settings are being applied");
+      if (windowsNodeMxcSecurityTransitionInProgress)
+        throw new Error("Wait for the current security settings change to finish");
+      if (agentRosterChangeInProgress)
+        throw new Error("Another agent roster change is already in progress");
+      agentRosterChangeInProgress = true;
+      return () => {
+        agentRosterChangeInProgress = false;
+      };
+    },
+  });
   ipcMain.handle("agents:list", async () => {
     if (!gwClient?.connected) throw new Error("Gateway not connected");
     return await gwClient.listAgents();
