@@ -16,6 +16,7 @@ export type GatewayConnectInput = {
   signedAt: number;
   nonce: string;
   supportsExecApprovals?: boolean;
+  supportsSystemApprovals?: boolean;
 };
 
 export function buildGatewayConnectParams(input: GatewayConnectInput): Record<string, unknown> {
@@ -37,7 +38,11 @@ export function buildGatewayConnectParams(input: GatewayConnectInput): Record<st
       signedAt: input.signedAt,
       nonce: input.nonce,
     },
-    caps: ["tool-events", ...(input.supportsExecApprovals ? ["exec-approvals"] : [])],
+    caps: [
+      "tool-events",
+      ...(input.supportsExecApprovals ? ["exec-approvals"] : []),
+      ...(input.supportsSystemApprovals ? ["approvals"] : []),
+    ],
   };
   if (input.token) params.auth = { token: input.token };
   return params;

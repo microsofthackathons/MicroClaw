@@ -7,6 +7,21 @@ import {
 } from "./gateway-protocol";
 
 describe("buildGatewayConnectParams", () => {
+  it("advertises system approval delivery without expanding operator scopes", () => {
+    const params = buildGatewayConnectParams({
+      token: "token",
+      platform: "win32",
+      deviceId: "device",
+      publicKey: "public",
+      signature: "signature",
+      signedAt: 123,
+      nonce: "nonce",
+      supportsExecApprovals: true,
+      supportsSystemApprovals: true,
+    });
+    expect(params.caps).toEqual(["tool-events", "exec-approvals", "approvals"]);
+    expect(params.scopes).toEqual([...GATEWAY_OPERATOR_SCOPES]);
+  });
   it("offers v3-v4 compatibility and preserves signed device fields", () => {
     expect(
       buildGatewayConnectParams({

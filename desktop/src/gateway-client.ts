@@ -226,6 +226,7 @@ export type GatewayClientOptions = {
   port: number;
   token: string;
   supportsExecApprovals?: boolean;
+  supportsSystemApprovals?: boolean;
   beforeChatSend?: () => Promise<void>;
   onEvent?: (evt: GatewayEventFrame) => void;
   onConnected?: (hello: Record<string, unknown>) => void;
@@ -765,20 +766,24 @@ export class GatewayClient {
     if (this.closed) return;
 
     const url = `ws://127.0.0.1:${this.opts.port}/`;
-    this.ws = new WebSocket(url);
+    const socket = new WebSocket(url);
+    this.ws = socket;
     this.connectNonce = null;
     this.connectSent = false;
 
-    this.ws.on("open", () => {
+    socket.on("open", () => {
+      if (this.ws !== socket || this.closed) return;
       // Queue connect with a delay — gateway may send connect.challenge first
       this.queueConnect();
     });
 
-    this.ws.on("message", (data) => {
+    socket.on("message", (data) => {
+      if (this.ws !== socket || this.closed) return;
       this.handleMessage(String(data));
     });
 
-    this.ws.on("close", (_code, reason) => {
+    socket.on("close", (_code, reason) => {
+      if (this.ws !== socket) return;
       this._connected = false;
       this.sessionObserver.disconnect();
       this.ws = null;
@@ -790,7 +795,7 @@ export class GatewayClient {
       this.scheduleReconnect();
     });
 
-    this.ws.on("error", () => {
+    socket.on("error", () => {
       // close handler will fire; nothing extra needed
     });
   }
@@ -843,6 +848,7 @@ export class GatewayClient {
       signedAt: signedAtMs,
       nonce,
       supportsExecApprovals: this.opts.supportsExecApprovals,
+      supportsSystemApprovals: this.opts.supportsSystemApprovals,
     });
 
     this.request<Record<string, unknown>>("connect", params)

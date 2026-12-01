@@ -192,6 +192,7 @@ type UpdateCheckResult =
     };
 
 interface OpenClawAPI {
+  systemApprovals: import("../src/system-approvals/types").SystemApprovalsApi;
   todos: import("../src/todos/types").TodoAPI;
   readonly features: {
     readonly githubCopilot: boolean;

@@ -1,6 +1,8 @@
 <script setup lang="ts">
-import { computed, ref, watch, onUnmounted } from "vue";
+import { computed, nextTick, ref, useId, watch, onUnmounted } from "vue";
 import { t } from "@/i18n";
+import type { PermissionDialogRequest } from "@/permission-dialog-types";
+import type { SystemApprovalResponse } from "../../../src/system-approvals/types";
 
 /** Feature flag: show caller stack trace in permission dialog for debugging. */
 const SHOW_CALLER_STACK = false;
@@ -8,32 +10,16 @@ const SHOW_CALLER_STACK = false;
 /** Auto-deny countdown duration in seconds. */
 const AUTO_DENY_SECONDS = 60;
 
-interface PermissionRequest {
-  requestId: string;
-  type: "file" | "shell" | "shell-async" | "app-approval" | "mxc-approval";
-  targetPath?: string;
-  dirPath?: string;
-  command?: string;
-  callerStack?: string;
-  app?: string;
-  accessNeeded?: string;
-  allowedDecisions?: Array<"deny" | "allow-once" | "allow-always">;
-  declaredAccess?: Array<{ access: "ro" | "rw"; path: string }>;
-  folderChanges?: Array<{ access: "ro" | "rw"; path: string }>;
-  providerInitialization?: { contract: "microclaw.powershell-filesystem-scope.v1" };
-  expiresAtUnixMs?: number;
-  remoteDelivery?:
-    | import("../../../src/windows-node-mxc-weixin-remote-approval-delivery").WeixinRemoteDeliveryState
-    | null;
-}
-
 const props = defineProps<{
-  request: PermissionRequest | null;
+  request: PermissionDialogRequest | null;
   responding?: boolean;
 }>();
 
 const emit = defineEmits<{
   respond: [decision: string, origin?: "desktop" | "timeout"];
+  systemRespond: [input: SystemApprovalResponse];
+  systemDismiss: [input: { id: string; reviewToken: string }];
+  systemRefresh: [];
 }>();
 
 // ── Countdown timer ──
@@ -49,18 +35,22 @@ function clearTimer() {
 
 watch(
   () =>
-    props.request ? `${props.request.requestId}:${props.request.expiresAtUnixMs ?? ""}` : null,
+    props.request
+      ? `${props.request.type}:${props.request.requestId}:${props.request.expiresAtUnixMs ?? ""}:${props.request.system?.state ?? ""}`
+      : null,
   () => {
     const req = props.request;
     clearTimer();
     if (req) {
       const deadline = req.expiresAtUnixMs ?? Date.now() + AUTO_DENY_SECONDS * 1000;
       countdown.value = Math.max(0, Math.ceil((deadline - Date.now()) / 1000));
+      if (req.type === "system-approval" && req.system?.state !== "pending") return;
       countdownTimer = setInterval(() => {
         countdown.value = Math.max(0, Math.ceil((deadline - Date.now()) / 1000));
         if (countdown.value <= 0 && !props.responding) {
           clearTimer();
-          emit("respond", "deny", "timeout");
+          if (req.type === "system-approval") emit("systemRefresh");
+          else emit("respond", "deny", "timeout");
         }
       }, 1000);
     }
@@ -80,7 +70,7 @@ function escapeHtml(s: string): string {
 
 const descriptionHtml = computed(() => {
   if (!props.request) return "";
-  if (props.request.type === "mxc-approval") return "";
+  if (["mxc-approval", "system-approval"].includes(props.request.type)) return "";
   if (props.request.type === "app-approval") {
     const appName = `<strong>${escapeHtml(props.request.app || "")}</strong>`;
     return t("perm.appDesc", { app: appName });
@@ -96,11 +86,24 @@ const descriptionHtml = computed(() => {
 });
 
 const commandHtml = computed(() => {
-  if (!props.request?.command || props.request.type === "mxc-approval") return "";
+  if (!props.request?.command || ["mxc-approval", "system-approval"].includes(props.request.type))
+    return "";
   return escapeHtml(props.request.command);
 });
 
 const isMxcApproval = computed(() => props.request?.type === "mxc-approval");
+const isSystemApproval = computed(() => props.request?.type === "system-approval");
+const system = computed(() => (isSystemApproval.value ? props.request?.system : undefined));
+const systemPending = computed(
+  () => system.value?.state === "pending" || system.value?.state === "submitting",
+);
+const canDecideSystem = computed(
+  () =>
+    system.value?.state === "pending" &&
+    system.value.connected &&
+    !props.responding &&
+    countdown.value > 0,
+);
 const isAttendedApproval = computed(
   () => props.request?.type === "app-approval" || isMxcApproval.value,
 );
@@ -116,11 +119,13 @@ const allowsAlways = computed(
 const isShellRequest = computed(
   () => props.request?.type === "shell" || props.request?.type === "shell-async",
 );
-const isCommandApproval = computed(() => isAttendedApproval.value || isShellRequest.value);
+const isCommandApproval = computed(
+  () => isAttendedApproval.value || isShellRequest.value || isSystemApproval.value,
+);
 const isReadOnly = computed(() => props.request?.accessNeeded === "ro");
 const riskLevel = computed<"low" | "medium" | "high">(() => {
   if (!props.request) return "low";
-  if (isAttendedApproval.value) return "high";
+  if (isAttendedApproval.value || isSystemApproval.value) return "high";
   if (isShellRequest.value) return isReadOnly.value ? "medium" : "high";
   return isReadOnly.value ? "low" : "medium";
 });
@@ -134,6 +139,8 @@ const dialogIcon = computed(() => {
 });
 const dialogTitle = computed(() => {
   if (!props.request) return t("perm.title");
+  if (props.request.summary) return props.request.summary.title;
+  if (isSystemApproval.value) return t("systemApproval.title");
   if (isCommandApproval.value) return t("perm.titleCommand");
   return isReadOnly.value ? t("perm.titleRead") : t("perm.titleWrite");
 });
@@ -141,9 +148,28 @@ const riskHint = computed(() => {
   if (!props.request) return "";
   return isReadOnly.value ? t("perm.riskRead") : t("perm.riskWrite");
 });
-const countdownPercent = computed(() =>
-  Math.max(0, Math.min(100, (countdown.value / AUTO_DENY_SECONDS) * 100)),
-);
+const countdownPercent = computed(() => {
+  const duration =
+    system.value && props.request?.expiresAtUnixMs
+      ? Math.max(1, (props.request.expiresAtUnixMs - system.value.createdAtMs) / 1000)
+      : AUTO_DENY_SECONDS;
+  return Math.max(0, Math.min(100, (countdown.value / duration) * 100));
+});
+const statusLabel = computed(() => {
+  if (!isSystemApproval.value)
+    return props.responding
+      ? t("perm.responding")
+      : t("perm.autoDeny", { seconds: countdown.value });
+  if (props.responding) return t("systemApproval.submitting");
+  return system.value?.state === "pending"
+    ? countdown.value >= 60
+      ? t("systemApproval.expiresMinutes", {
+          minutes: Math.floor(countdown.value / 60),
+          seconds: String(countdown.value % 60).padStart(2, "0"),
+        })
+      : t("systemApproval.expires", { seconds: countdown.value })
+    : t(`systemApproval.${system.value?.state ?? "unavailable"}`);
+});
 /** The grant decision to send when user clicks "Allow". */
 const grantDecision = computed(() =>
   props.request?.accessNeeded === "ro" ? "grant-ro" : "grant-rw",
@@ -156,6 +182,78 @@ function respond(decision: string) {
   if (props.responding) return;
   emit("respond", decision);
 }
+
+function respondSystem(decision: "deny" | "allow-once") {
+  if (!props.request || !system.value || !canDecideSystem.value) return;
+  emit("systemRespond", {
+    id: props.request.requestId,
+    reviewToken: system.value.reviewToken,
+    decision,
+  });
+}
+function close() {
+  if (!isSystemApproval.value) {
+    respond("deny");
+    return;
+  }
+  if (systemPending.value) {
+    respondSystem("deny");
+    return;
+  }
+  if (props.request && system.value && !props.responding)
+    emit("systemDismiss", { id: props.request.requestId, reviewToken: system.value.reviewToken });
+}
+
+const titleId = useId();
+const card = ref<HTMLElement>();
+watch(
+  () =>
+    props.request && isModal.value
+      ? `${props.request.type}:${props.request.requestId}:${system.value?.reviewToken ?? ""}`
+      : null,
+  async (open, _previous, onCleanup) => {
+    if (!open) return;
+    const previous = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+    let cancelled = false;
+    onCleanup(() => {
+      cancelled = true;
+      if (
+        previous?.isConnected &&
+        (document.activeElement === document.body || card.value?.contains(document.activeElement))
+      )
+        previous.focus();
+    });
+    await nextTick();
+    if (!cancelled) card.value?.focus();
+  },
+  { immediate: true, flush: "post" },
+);
+function trapFocus(event: KeyboardEvent) {
+  if (!isModal.value) return;
+  const targets = card.value?.querySelectorAll<HTMLElement>(
+    'button:not(:disabled), summary, [tabindex="0"]',
+  );
+  if (!targets?.length) {
+    event.preventDefault();
+    card.value?.focus();
+    return;
+  }
+  const first = targets[0];
+  const last = targets[targets.length - 1];
+  if (
+    event.shiftKey &&
+    (document.activeElement === first || document.activeElement === card.value)
+  ) {
+    event.preventDefault();
+    last.focus();
+  } else if (
+    !event.shiftKey &&
+    (document.activeElement === last || document.activeElement === card.value)
+  ) {
+    event.preventDefault();
+    first.focus();
+  }
+}
 </script>
 
 <template>
@@ -166,19 +264,37 @@ function respond(decision: string) {
       :class="[`perm-overlay--${riskLevel}`, { 'perm-overlay--modal': isModal }]"
     >
       <div
+        ref="card"
         class="perm-card"
         :class="[`perm-card--${riskLevel}`, { 'perm-card--modal': isModal }]"
         :aria-busy="responding"
+        role="dialog"
+        :aria-modal="isModal ? true : undefined"
+        :aria-labelledby="titleId"
+        :data-testid="isSystemApproval ? 'system-approval' : undefined"
+        tabindex="-1"
+        @keydown.tab="trapFocus"
+        @keydown.esc.stop
       >
         <div class="perm-header">
           <div class="perm-heading">
             <span v-if="!isCommandApproval" class="perm-icon">{{ dialogIcon }}</span>
             <div>
-              <div class="perm-title">{{ dialogTitle }}</div>
+              <div :id="titleId" class="perm-title">{{ dialogTitle }}</div>
               <div v-if="!isCommandApproval" class="perm-subtitle">{{ riskHint }}</div>
+              <div v-else-if="system?.agentName" class="perm-subtitle">
+                {{ t("systemApproval.agent", { agent: system.agentName }) }}
+              </div>
             </div>
           </div>
-          <button class="perm-close" :disabled="responding" @click="respond('deny')">
+          <button
+            class="perm-close"
+            :aria-label="
+              isSystemApproval && !systemPending ? t('systemApproval.close') : t('perm.deny')
+            "
+            :disabled="responding || (isSystemApproval && systemPending && !canDecideSystem)"
+            @click="close"
+          >
             <svg width="16" height="16" viewBox="0 0 16 16" fill="none">
               <path
                 d="M4 4L12 12M12 4L4 12"
@@ -189,79 +305,148 @@ function respond(decision: string) {
             </svg>
           </button>
         </div>
-        <div v-if="!isCommandApproval" class="perm-body" v-html="descriptionHtml"></div>
-        <div v-if="request.command" class="perm-command">
-          <div class="perm-command-label">{{ t("perm.commandLabel") }}</div>
-          <code v-if="isMxcApproval" class="perm-command-code">{{ request.command }}</code>
-          <code v-else class="perm-command-code" v-html="commandHtml"></code>
-        </div>
-        <div
-          v-if="isMxcApproval && folderChanges.length > 0"
-          class="perm-mxc-detail"
-          data-testid="mxc-folder-grants"
-        >
-          <div class="perm-command-label">{{ t("perm.mxcFolderGrantLabel") }}</div>
-          <div
-            v-for="grant in folderChanges"
-            :key="`${grant.access}:${grant.path}`"
-            class="perm-mxc-access"
-          >
-            <span
-              >{{ grant.access === "ro" ? t("perm.mxcAccessRo") : t("perm.mxcAccessRw") }} —</span
+        <div class="perm-content">
+          <div v-if="!isCommandApproval" class="perm-body" v-html="descriptionHtml"></div>
+          <div v-if="request.summary" class="perm-summary">
+            <p class="perm-body">{{ request.summary.description }}</p>
+            <dl v-if="request.summary.facts.length" class="perm-facts">
+              <template v-for="(fact, index) in request.summary.facts" :key="index">
+                <dt>{{ fact.label }}</dt>
+                <dd>{{ fact.value }}</dd>
+              </template>
+            </dl>
+            <details
+              :key="`${request.requestId}:${system?.reviewToken ?? ''}`"
+              class="perm-details"
             >
-            <code>{{ grant.path }}</code>
+              <summary>{{ t("perm.viewDetails") }}</summary>
+              <div class="perm-command-code perm-proposal" tabindex="0">{{ request.command }}</div>
+            </details>
           </div>
-        </div>
-        <div
-          v-if="!isCommandApproval && SHOW_CALLER_STACK && request?.callerStack"
-          class="perm-command"
-        >
-          <div class="perm-command-label">{{ t("perm.callerLabel") }}</div>
-          <code class="perm-command-code perm-stack">{{ request.callerStack }}</code>
+          <div v-else-if="request.command" class="perm-command">
+            <div class="perm-command-label">
+              {{ t(isSystemApproval ? "systemApproval.proposal" : "perm.commandLabel") }}
+            </div>
+            <div v-if="isSystemApproval" class="perm-command-code perm-proposal" tabindex="0">
+              {{ request.command }}
+            </div>
+            <code v-else-if="isMxcApproval" class="perm-command-code">{{ request.command }}</code>
+            <code v-else class="perm-command-code" v-html="commandHtml"></code>
+          </div>
+          <div
+            v-if="isMxcApproval && folderChanges.length > 0"
+            class="perm-mxc-detail"
+            data-testid="mxc-folder-grants"
+          >
+            <div class="perm-command-label">{{ t("perm.mxcFolderGrantLabel") }}</div>
+            <div
+              v-for="grant in folderChanges"
+              :key="`${grant.access}:${grant.path}`"
+              class="perm-mxc-access"
+            >
+              <span
+                >{{ grant.access === "ro" ? t("perm.mxcAccessRo") : t("perm.mxcAccessRw") }} —</span
+              >
+              <code>{{ grant.path }}</code>
+            </div>
+          </div>
+          <div
+            v-if="!isCommandApproval && SHOW_CALLER_STACK && request?.callerStack"
+            class="perm-command"
+          >
+            <div class="perm-command-label">{{ t("perm.callerLabel") }}</div>
+            <code class="perm-command-code perm-stack">{{ request.callerStack }}</code>
+          </div>
+          <p v-if="system?.queued" class="perm-queue">
+            {{ t("systemApproval.queue", { count: system.queued }) }}
+          </p>
+          <p v-if="system?.error" class="perm-body" role="alert">{{ t("systemApproval.error") }}</p>
         </div>
         <div class="perm-countdown-wrap">
           <div class="perm-countdown-row">
-            <span role="status">{{
-              responding ? t("perm.responding") : t("perm.autoDeny", { seconds: countdown })
-            }}</span>
+            <span role="status">{{ statusLabel }}</span>
             <span v-if="!isCommandApproval" class="perm-risk-label">{{
               riskLevel.toUpperCase()
             }}</span>
           </div>
-          <div class="perm-countdown-bar" aria-hidden="true">
+          <div
+            v-if="!isSystemApproval || system?.state === 'pending'"
+            class="perm-countdown-bar"
+            aria-hidden="true"
+          >
             <span :style="{ width: countdownPercent + '%' }"></span>
           </div>
         </div>
         <div class="perm-actions">
-          <button class="perm-btn perm-btn-outline" :disabled="responding" @click="respond('deny')">
-            {{ t("perm.deny") }}
-          </button>
-          <template v-if="isAttendedApproval">
+          <template v-if="isSystemApproval">
             <button
-              v-if="allowsOnce"
-              class="perm-btn perm-btn-filled"
-              :disabled="responding"
-              @click="respond('allow-once')"
+              v-if="systemPending"
+              class="perm-btn perm-btn-outline"
+              :disabled="!canDecideSystem"
+              @click="respondSystem('deny')"
             >
-              {{ folderChanges.length > 0 ? t("perm.mxcAllowFolders") : t("perm.allowOnce") }}
+              {{ t("systemApproval.deny") }}
             </button>
             <button
-              v-if="allowsAlways"
-              class="perm-btn perm-btn-filled"
-              :disabled="responding"
-              @click="respond('allow-always')"
+              v-if="system?.error || system?.state === 'unavailable'"
+              class="perm-btn perm-btn-secondary"
+              :disabled="responding || system?.refreshing"
+              @click="emit('systemRefresh')"
             >
-              {{ isMxcApproval ? t("perm.mxcAllowAlways") : t("perm.allowAlways") }}
+              {{ t("systemApproval.refresh") }}
+            </button>
+            <button
+              v-if="systemPending"
+              class="perm-btn perm-btn-filled"
+              :disabled="!canDecideSystem"
+              @click="respondSystem('allow-once')"
+            >
+              {{ t("systemApproval.allow") }}
+            </button>
+            <button
+              v-else
+              class="perm-btn perm-btn-secondary"
+              :disabled="responding"
+              @click="close"
+            >
+              {{ t("systemApproval.close") }}
             </button>
           </template>
           <template v-else>
             <button
-              class="perm-btn perm-btn-filled"
+              class="perm-btn perm-btn-outline"
               :disabled="responding"
-              @click="respond(grantDecision)"
+              @click="respond('deny')"
             >
-              {{ grantLabel }}
+              {{ t("perm.deny") }}
             </button>
+            <template v-if="isAttendedApproval">
+              <button
+                v-if="allowsOnce"
+                class="perm-btn perm-btn-filled"
+                :disabled="responding"
+                @click="respond('allow-once')"
+              >
+                {{ folderChanges.length > 0 ? t("perm.mxcAllowFolders") : t("perm.allowOnce") }}
+              </button>
+              <button
+                v-if="allowsAlways"
+                class="perm-btn perm-btn-filled"
+                :disabled="responding"
+                @click="respond('allow-always')"
+              >
+                {{ isMxcApproval ? t("perm.mxcAllowAlways") : t("perm.allowAlways") }}
+              </button>
+            </template>
+            <template v-else>
+              <button
+                class="perm-btn perm-btn-filled"
+                :disabled="responding"
+                @click="respond(grantDecision)"
+              >
+                {{ grantLabel }}
+              </button>
+            </template>
           </template>
         </div>
       </div>
@@ -303,6 +488,10 @@ html.dark .perm-overlay--modal {
 }
 
 .perm-card {
+  display: flex;
+  flex-direction: column;
+  max-height: calc(100dvh - 56px);
+  overflow: hidden;
   pointer-events: auto;
   background: var(--bg-secondary);
   border: 1px solid var(--border);
@@ -312,6 +501,23 @@ html.dark .perm-overlay--modal {
   max-width: 680px;
   width: 100%;
   border-left: 4px solid var(--warning);
+}
+
+.perm-content {
+  min-height: 0;
+  overflow-y: auto;
+}
+.perm-header,
+.perm-countdown-wrap,
+.perm-actions {
+  flex-shrink: 0;
+}
+.perm-card:focus {
+  outline: none;
+}
+.perm-card :is(button, summary, [tabindex="0"]):focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 3px;
 }
 
 .perm-card--low {
@@ -456,6 +662,48 @@ html.dark .perm-overlay--modal {
   overflow-y: auto;
 }
 
+.perm-proposal {
+  max-height: min(38vh, 240px);
+  font-family: inherit;
+  font-size: 13px;
+  line-height: 1.6;
+  word-break: normal;
+  overflow-wrap: anywhere;
+}
+.perm-summary {
+  margin-bottom: 12px;
+}
+.perm-facts {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  gap: 6px 12px;
+  margin: 0 0 12px;
+  font-size: 13px;
+  line-height: 1.5;
+}
+.perm-facts dt {
+  color: var(--text-muted);
+}
+.perm-facts dd {
+  margin: 0;
+  color: var(--text-primary);
+  overflow-wrap: anywhere;
+}
+.perm-details summary {
+  width: fit-content;
+  color: var(--text-secondary);
+  font-size: 12px;
+  cursor: pointer;
+}
+.perm-details[open] summary {
+  margin-bottom: 8px;
+}
+.perm-queue {
+  margin: 0 0 12px;
+  color: var(--text-muted);
+  font-size: 12px;
+}
+
 .perm-stack {
   font-size: 10px;
   opacity: 0.6;
@@ -524,14 +772,18 @@ html.dark .perm-overlay--modal {
   transform: scale(0.97);
 }
 
-.perm-btn-outline {
+.perm-btn-outline,
+.perm-btn-secondary {
   background: var(--bg-secondary);
   border: 1px solid var(--border);
   color: var(--text-primary);
+}
+.perm-btn-outline {
   margin-right: auto;
 }
 
-.perm-btn-outline:hover {
+.perm-btn-outline:hover,
+.perm-btn-secondary:hover {
   background: var(--bg-tertiary);
 }
 

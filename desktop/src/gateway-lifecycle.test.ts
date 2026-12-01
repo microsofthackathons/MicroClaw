@@ -179,7 +179,7 @@ describe("hardRestartGateway", () => {
     const notification = restart.indexOf(
       'sendToWindow(mainWindow, "gateway:ws-disconnected", reason)',
     );
-    const stopClient = restart.indexOf("stopClient: () => gwClient?.stop()");
+    const stopClient = restart.indexOf("gwClient?.stop()", notification);
 
     expect(notification).toBeGreaterThan(0);
     expect(stopClient).toBeGreaterThan(notification);

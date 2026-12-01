@@ -429,6 +429,21 @@ contextBridge.exposeInMainWorld("openclaw", {
       }>,
   },
 
+  systemApprovals: {
+    getSnapshot: () => ipcRenderer.invoke("system-approvals:snapshot"),
+    refresh: () => ipcRenderer.invoke("system-approvals:refresh"),
+    respond: (input) => ipcRenderer.invoke("system-approvals:respond", input),
+    dismiss: (input) => ipcRenderer.invoke("system-approvals:dismiss", input),
+    onChanged: (callback) => {
+      const handler = (
+        _event: Electron.IpcRendererEvent,
+        snapshot: import("./system-approvals/types").SystemApprovalSnapshot,
+      ) => callback(snapshot);
+      ipcRenderer.on("system-approvals:changed", handler);
+      return () => ipcRenderer.removeListener("system-approvals:changed", handler);
+    },
+  } satisfies import("./system-approvals/types").SystemApprovalsApi,
+
   windowsNodeMxc: {
     getStatus: () => ipcRenderer.invoke("windows-node-mxc:get-status"),
     getDisplayStatus: () => ipcRenderer.invoke("windows-node-mxc:display-status"),

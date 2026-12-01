@@ -21,6 +21,22 @@ export function createBrowserOpenClawMock(): OpenClawAPI {
   ];
 
   return {
+    systemApprovals: {
+      getSnapshot: async () => ({
+        revision: 0,
+        connected: false,
+        unavailable: false,
+        requests: [],
+      }),
+      refresh: async () => ({ revision: 0, connected: false, unavailable: false, requests: [] }),
+      respond: async () => {
+        throw new Error("System approvals require the desktop application");
+      },
+      dismiss: async () => {
+        throw new Error("System approvals require the desktop application");
+      },
+      onChanged: () => () => {},
+    },
     todos: {
       list: async () => {
         throw new Error("Todos require the desktop Gateway.");
