@@ -3,6 +3,7 @@ import { ref, computed } from "vue";
 import { t, locale } from "../i18n";
 import {
   AGENT_CATALOG,
+  DEFAULT_AGENT_IDS,
   LEGACY_AGENT_ID_ALIASES,
   type AgentCatalogEntry,
 } from "../../../src/agent-catalog";
@@ -85,6 +86,8 @@ export const useAgentStore = defineStore("agents", () => {
   const remoteAgents = ref<RuntimeAgent[]>([{ id: "main", name: "Assistant" }]);
   const currentAgentId = ref("main");
   const pendingAgentChanges = new Set<string>();
+  let rosterRevision = 0;
+  let fetchGeneration = 0;
   const installedAgentIds = computed(() => new Set(remoteAgents.value.map((agent) => agent.id)));
 
   const agents = computed<Agent[]>(() => {
@@ -117,6 +120,7 @@ export const useAgentStore = defineStore("agents", () => {
   async function addAgent(agentId: string) {
     if (installedAgentIds.value.has(agentId) || pendingAgentChanges.has(agentId)) return;
     pendingAgentChanges.add(agentId);
+    rosterRevision++;
     try {
       const result = await window.openclaw.agents.add(agentId);
       if (!Array.isArray(result.agents)) {
@@ -124,6 +128,7 @@ export const useAgentStore = defineStore("agents", () => {
       }
       remoteAgents.value = normalizeRuntimeAgents(result.agents);
     } finally {
+      rosterRevision++;
       pendingAgentChanges.delete(agentId);
     }
   }
@@ -131,6 +136,7 @@ export const useAgentStore = defineStore("agents", () => {
   async function removeAgent(agentId: string) {
     if (!installedAgentIds.value.has(agentId) || pendingAgentChanges.has(agentId)) return;
     pendingAgentChanges.add(agentId);
+    rosterRevision++;
     try {
       const result = await window.openclaw.agents.remove(agentId);
       if (!Array.isArray(result.agents)) {
@@ -141,14 +147,50 @@ export const useAgentStore = defineStore("agents", () => {
         currentAgentId.value = "main";
       }
     } finally {
+      rosterRevision++;
+      pendingAgentChanges.delete(agentId);
+    }
+  }
+
+  function canDeleteAgent(agentId: string): boolean {
+    return (
+      installedAgentIds.value.has(agentId) &&
+      !DEFAULT_AGENT_IDS.includes(agentId) &&
+      agents.value.length > 1
+    );
+  }
+
+  async function deleteAgent(agentId: string) {
+    if (!canDeleteAgent(agentId)) throw new Error("This agent cannot be deleted");
+    if (pendingAgentChanges.size) throw new Error("Another agent change is already in progress");
+    pendingAgentChanges.add(agentId);
+    rosterRevision++;
+    try {
+      const result = await window.openclaw.agents.delete(agentId);
+      if (result.agentId !== agentId) throw new Error("Agent deletion was not confirmed");
+      remoteAgents.value = remoteAgents.value.filter((agent) => agent.id !== agentId);
+      if (currentAgentId.value === agentId) {
+        currentAgentId.value = installedAgentIds.value.has("main")
+          ? "main"
+          : remoteAgents.value[0].id;
+      }
+    } finally {
+      rosterRevision++;
       pendingAgentChanges.delete(agentId);
     }
   }
 
   async function fetchAgents() {
+    const revision = rosterRevision;
+    const generation = ++fetchGeneration;
     try {
       const result = await window.openclaw.agents.list();
-      if (Array.isArray(result.agents)) {
+      if (
+        revision === rosterRevision &&
+        generation === fetchGeneration &&
+        !pendingAgentChanges.size &&
+        Array.isArray(result.agents)
+      ) {
         remoteAgents.value = normalizeRuntimeAgents(result.agents);
       }
     } catch (error) {
@@ -163,6 +205,8 @@ export const useAgentStore = defineStore("agents", () => {
     selectAgent,
     addAgent,
     removeAgent,
+    canDeleteAgent,
+    deleteAgent,
     fetchAgents,
   };
 });

@@ -7,6 +7,7 @@ describe("agent store", () => {
   const agentsList = vi.fn();
   const agentsAdd = vi.fn();
   const agentsRemove = vi.fn();
+  const agentsDelete = vi.fn();
 
   beforeEach(() => {
     setActivePinia(createPinia());
@@ -14,11 +15,13 @@ describe("agent store", () => {
     agentsList.mockReset().mockResolvedValue({ agents: [{ id: "main", name: "Assistant" }] });
     agentsAdd.mockReset();
     agentsRemove.mockReset();
+    agentsDelete.mockReset();
     window.openclaw = {
       agents: {
         list: agentsList,
         add: agentsAdd,
         remove: agentsRemove,
+        delete: agentsDelete,
       },
     } as unknown as typeof window.openclaw;
   });
@@ -234,5 +237,70 @@ describe("agent store", () => {
     await store.fetchAgents();
 
     expect(store.agents.map((agent) => agent.id)).toEqual(["custom"]);
+  });
+
+  it("deletes a custom agent only after native confirmation and selects main", async () => {
+    const store = useAgentStore();
+    agentsList.mockResolvedValueOnce({ agents: [{ id: "main" }, { id: "bookkeeper" }] });
+    await store.fetchAgents();
+    store.selectAgent("bookkeeper");
+    let finish!: (value: { agentId: string }) => void;
+    agentsDelete.mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          finish = resolve;
+        }),
+    );
+    const deleting = store.deleteAgent("bookkeeper");
+    expect(store.agents).toHaveLength(2);
+    expect(store.currentAgentId).toBe("bookkeeper");
+    await expect(store.deleteAgent("bookkeeper")).rejects.toThrow("already in progress");
+    finish({ agentId: "bookkeeper" });
+    await deleting;
+    expect(store.agents.map((agent) => agent.id)).toEqual(["main"]);
+    expect(store.currentAgentId).toBe("main");
+    expect(agentsDelete).toHaveBeenCalledExactlyOnceWith("bookkeeper");
+  });
+
+  it("preserves the agent and selection when native deletion fails", async () => {
+    const store = useAgentStore();
+    agentsList.mockResolvedValueOnce({ agents: [{ id: "main" }, { id: "bookkeeper" }] });
+    await store.fetchAgents();
+    store.selectAgent("bookkeeper");
+    agentsDelete.mockRejectedValueOnce(new Error("Shared credentials"));
+    await expect(store.deleteAgent("bookkeeper")).rejects.toThrow("Shared credentials");
+    expect(store.agents).toHaveLength(2);
+    expect(store.currentAgentId).toBe("bookkeeper");
+  });
+
+  it("does not restore a deleted agent from an older in-flight roster refresh", async () => {
+    const store = useAgentStore();
+    const oldRoster = { agents: [{ id: "main" }, { id: "bookkeeper" }] };
+    agentsList.mockResolvedValueOnce(oldRoster);
+    await store.fetchAgents();
+    let finish!: (value: unknown) => void;
+    agentsList.mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          finish = resolve;
+        }),
+    );
+    const stale = store.fetchAgents();
+    agentsDelete.mockResolvedValueOnce({ agentId: "bookkeeper" });
+    await store.deleteAgent("bookkeeper");
+    finish(oldRoster);
+    await stale;
+    expect(store.agents.map((agent) => agent.id)).toEqual(["main"]);
+  });
+
+  it("protects main and the sole remaining agent", async () => {
+    const store = useAgentStore();
+    expect(store.canDeleteAgent("main")).toBe(false);
+    await expect(store.deleteAgent("main")).rejects.toThrow();
+    agentsList.mockResolvedValueOnce({ agents: [{ id: "custom" }] });
+    await store.fetchAgents();
+    expect(store.canDeleteAgent("custom")).toBe(false);
+    await expect(store.deleteAgent("custom")).rejects.toThrow();
+    expect(agentsDelete).not.toHaveBeenCalled();
   });
 });

@@ -2753,6 +2753,87 @@ describe("useChatStore — privacy", () => {
   });
 });
 
+describe("useChatStore — deleted agent cleanup", () => {
+  beforeEach(() => {
+    setActivePinia(createPinia());
+    localStorage.clear();
+    mockLoadHistory.mockReset().mockResolvedValue({ messages: [] });
+    mockDeleteSession.mockClear();
+    mockResetSession.mockClear();
+  });
+
+  it("drops deleted-agent sessions, drafts and cached runs without recreating them", async () => {
+    const store = useChatStore();
+    const sessions = useSessionStore();
+    store.newSession("bookkeeper");
+    const key = store.sessionKey;
+    store.getDraft().text = "unfinished draft";
+    sessions.ensureSession(key, "bookkeeper");
+    store.handleChatEvent({
+      sessionKey: key,
+      runId: "old-run",
+      state: "delta",
+      deltaText: "old reply",
+    });
+    sessions.ensureSession("agent:main:kept", "main");
+
+    store.forgetDeletedAgent("bookkeeper", "main");
+    expect(store.currentSessionAgentId).toBe("main");
+    expect(store.messages).toEqual([]);
+    expect(store.streaming).toBe(false);
+    expect(store.sending).toBe(false);
+    expect(sessions.sessions.map((session) => session.key)).toEqual(["agent:main:kept"]);
+    store.handleChatEvent({
+      sessionKey: key,
+      runId: "old-run",
+      state: "final",
+      message: { role: "assistant", content: "late reply" },
+    });
+    await store.switchAgentSession("bookkeeper");
+    expect(store.sessionKey).not.toBe(key);
+    expect(store.getDraft().text).toBe("");
+    expect(store.messages).toEqual([]);
+    expect(sessions.sessions.some((session) => session.key === key)).toBe(false);
+    expect(mockDeleteSession).not.toHaveBeenCalled();
+    expect(mockResetSession).not.toHaveBeenCalled();
+  });
+
+  it("preserves another agent's current conversation and draft", () => {
+    const store = useChatStore();
+    const sessions = useSessionStore();
+    store.newSession("bookkeeper");
+    const deletedKey = store.sessionKey;
+    store.getDraft().text = "deleted draft";
+    store.newSession("writer");
+    const keptKey = store.sessionKey;
+    store.getDraft().text = "keep this";
+    store.messages = [{ role: "user", content: "keep this conversation" }];
+    store.forgetDeletedAgent("bookkeeper", "writer");
+    expect(store.sessionKey).toBe(keptKey);
+    expect(store.messages[0].content).toBe("keep this conversation");
+    expect(store.getDraft().text).toBe("keep this");
+    expect(sessions.sessions.some((session) => session.key === deletedKey)).toBe(false);
+  });
+
+  it("ignores a history response that arrives after the active agent was deleted", async () => {
+    const store = useChatStore();
+    store.newSession("bookkeeper");
+    let finish!: (value: unknown) => void;
+    mockLoadHistory.mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          finish = resolve;
+        }),
+    );
+    const reading = store.loadHistory();
+    store.forgetDeletedAgent("bookkeeper", "main");
+    finish({ messages: [{ role: "assistant", content: "deleted history" }] });
+    await reading;
+    expect(store.currentSessionAgentId).toBe("main");
+    expect(store.messages).toEqual([]);
+  });
+});
+
 describe("useChatStore — session deletion", () => {
   beforeEach(() => {
     Object.keys(storage).forEach((k) => delete storage[k]);

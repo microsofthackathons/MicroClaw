@@ -1468,6 +1468,12 @@ export default {
   "agentMarket.addSuccess": "{name} was added.",
   "agentMarket.addFailed": "Couldn't add the agent to OpenClaw. Please try again.",
   "agentMarket.remove": "Remove",
+  "agentDelete.action": "Delete {name}",
+  "agentDelete.title": "Delete agent",
+  "agentDelete.confirm":
+    "Delete “{name}” ({id})? This stops its running tasks and removes its scheduled jobs, bindings, and conversation records. Workspace files will be kept. This cannot be undone.",
+  "agentDelete.success": "Deleted {name}.",
+  "agentDelete.failed": "Could not confirm deletion: {error}",
   "agentMarket.cancel": "Cancel",
   "agentMarket.removeTitle": "Remove agent",
   "agentMarket.removeConfirm":

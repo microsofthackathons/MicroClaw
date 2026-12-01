@@ -2257,6 +2257,60 @@ export const useChatStore = defineStore("chat", () => {
     agentSessionKeys.set(currentSessionAgentId.value, newKey);
   }
 
+  /** Called only after native agent deletion succeeds; no additional destructive RPCs. */
+  function forgetDeletedAgent(agentId: string, fallbackAgentId: string) {
+    const sessionStore = useSessionStore();
+    const keys = new Set(
+      sessionStore.sessions
+        .filter((session) => session.agentId === agentId)
+        .map((session) => session.key),
+    );
+    const remembered = agentSessionKeys.get(agentId);
+    if (remembered) keys.add(remembered);
+    const belongsToAgent = (key: string) => {
+      const owner = /^agent:([^:]+):/.exec(key)?.[1];
+      return keys.has(key) || (owner !== undefined && canonicalAgentId(owner) === agentId);
+    };
+    if (currentSessionAgentId.value === agentId) {
+      keys.add(sessionKey.value);
+      if (resolvedSessionKey.value) keys.add(resolvedSessionKey.value);
+      invalidateHistoryObservation();
+      newSession(fallbackAgentId);
+      sending.value = false;
+      _toolPhaseActive.value = false;
+    }
+    for (const [key, state] of sessionStateCache) {
+      if (
+        belongsToAgent(key) ||
+        (state.resolvedSessionKey && belongsToAgent(state.resolvedSessionKey))
+      ) {
+        keys.add(key);
+        if (state.resolvedSessionKey) keys.add(state.resolvedSessionKey);
+        serverRuns.reset(key, state.chatRunId);
+      }
+    }
+    for (const key of [
+      ...drafts.keys(),
+      ...Object.keys(lastMessageMap.value),
+      ...sessionStore.sessions.map((session) => session.key),
+    ]) {
+      if (belongsToAgent(key)) keys.add(key);
+    }
+    for (const [id, activity] of Object.entries(approvalActivities.value)) {
+      if (belongsToAgent(activity.sessionKey)) retireApprovalActivity(id);
+    }
+    for (const key of keys) {
+      serverRuns.reset(key);
+      clearDraft(key);
+      drafts.delete(key);
+      sessionStateCache.delete(key);
+      delete lastMessageMap.value[key];
+      sessionStore.removeSession(key);
+    }
+    agentSessionKeys.delete(agentId);
+    delete agentPreparationErrors.value[agentId];
+  }
+
   return {
     activityStatus,
     setGatewayGeneration,
@@ -2288,6 +2342,7 @@ export const useChatStore = defineStore("chat", () => {
     getDraft,
     clearDraft,
     switchAgentSession,
+    forgetDeletedAgent,
     extractText,
     extractTextOnly,
     getMessageAttachments,
