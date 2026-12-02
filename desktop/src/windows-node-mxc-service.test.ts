@@ -2,6 +2,7 @@ import { execFile } from "node:child_process";
 import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
+import { pathToFileURL } from "node:url";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   WINDOWS_NODE_MXC_READINESS_AGENT_ID,
@@ -554,6 +555,81 @@ describe("Windows Node MXC status inspection", () => {
 });
 
 describe("Windows Node MXC readiness smoke", () => {
+  it.skipIf(!process.env.MICROCLAW_OPENCLAW_TEST_PACKAGE_DIR)(
+    "routes the negative probe through the real 11.13 multi-agent session resolver",
+    async () => {
+      const packageDir = process.env.MICROCLAW_OPENCLAW_TEST_PACKAGE_DIR!;
+      const dist = path.join(packageDir, "dist");
+      const facades = fs.readdirSync(dist).filter((name) => {
+        if (!/^agent-scope-config-.*\.mjs$/.test(name)) return false;
+        return /export\s*\{[^}]*\bresolveSessionAgentId[,}]/.test(
+          fs.readFileSync(path.join(dist, name), "utf8"),
+        );
+      });
+      expect(facades).toHaveLength(1);
+      const request = readinessRequestWithCwdResponse(deniedCwdResponse());
+      await runWindowsNodeMxcSmoke(
+        { connected: true, request } as unknown as WindowsNodeMxcGateway,
+        generation,
+        nodeId,
+        "settings-fingerprint",
+        strongProbe,
+        authorization(),
+      );
+      const negative = request.mock.calls[0][1] as { params: { sessionKey: string } };
+      const keys = [
+        "node",
+        windowsNodeMxcReadinessSessionKey(transitionId),
+        negative.params.sessionKey,
+      ];
+      const temp = fs.mkdtempSync(path.join(os.tmpdir(), "mxc-owner-contract-"));
+      try {
+        const { spawnSync } =
+          await vi.importActual<typeof import("node:child_process")>("node:child_process");
+        const script = `
+          import { resolveSessionAgentId } from ${JSON.stringify(pathToFileURL(path.join(dist, facades[0])).href)};
+          const config = { agents: { ownership: 'explicit', entries: { main: {}, office: {} } } };
+          const results = ${JSON.stringify(keys)}.map(sessionKey => {
+            try { return { owner: resolveSessionAgentId({ config, sessionKey }) }; }
+            catch (error) { return { code: error.code }; }
+          });
+          console.log(JSON.stringify(results));
+        `;
+        const env = Object.fromEntries(
+          Object.entries(process.env).filter(
+            ([key]) =>
+              !/TOKEN|KEY|SECRET|PASSWORD|CREDENTIAL|^MICROCLAW_|^OPENCLAW_|^NODE_OPTIONS$|^VITEST|^NODE_ENV$|^ELECTRON_RUN_AS_NODE$/i.test(
+                key,
+              ),
+          ),
+        );
+        Object.assign(env, {
+          OPENCLAW_STATE_DIR: temp,
+          HOME: temp,
+          USERPROFILE: temp,
+          APPDATA: temp,
+          LOCALAPPDATA: temp,
+        });
+        const child = spawnSync(process.execPath, ["--input-type=module", "-e", script], {
+          env,
+          encoding: "utf8",
+          windowsHide: true,
+          timeout: 30000,
+        });
+        expect(child.status).toBe(0);
+        expect(JSON.parse(child.stdout)).toEqual([
+          { code: "AGENT_SELECTION_REQUIRED" },
+          { code: "AGENT_SELECTION_REQUIRED" },
+          { owner: WINDOWS_NODE_MXC_READINESS_AGENT_ID },
+        ]);
+      } finally {
+        expect(path.dirname(fs.realpathSync(temp))).toBe(fs.realpathSync(os.tmpdir()));
+        expect(path.basename(temp)).toMatch(/^mxc-owner-contract-/);
+        fs.rmSync(temp, { recursive: true, force: true });
+      }
+    },
+  );
+
   it("accepts the bundled host's structured outside-root rejection before execution", async () => {
     const response = deniedCwdResponse("cwd-outside-approved-roots");
     response.payloadJSON = JSON.stringify(response.payload);
@@ -681,6 +757,15 @@ describe("Windows Node MXC readiness smoke", () => {
         params: Record<string, unknown>;
       };
       if (call.command === "system.run" && call.params.cwd === "C:\\Windows") {
+        // 11.13 rejects an implicit "node" session before reaching the CWD guard
+        // when multiple agents are configured (Harbor Goals G03 regression).
+        if (
+          call.params.agentId !== WINDOWS_NODE_MXC_READINESS_AGENT_ID ||
+          call.params.sessionKey !==
+            `agent:${WINDOWS_NODE_MXC_READINESS_AGENT_ID}:${windowsNodeMxcReadinessSessionKey(transitionId)}`
+        ) {
+          throw new Error("AGENT_SELECTION_REQUIRED");
+        }
         throw new Error("cwd-outside-approved-roots");
       }
       if (call.command === "system.run.prepare") {
@@ -721,6 +806,13 @@ describe("Windows Node MXC readiness smoke", () => {
       "system.run.prepare",
       WINDOWS_NODE_MXC_READINESS_COMMAND,
     ]);
+    expect(envelopes[0].params).toEqual({
+      command: ["C:\\Windows\\System32\\hostname.exe"],
+      cwd: "C:\\Windows",
+      timeoutMs: 15_000,
+      agentId: WINDOWS_NODE_MXC_READINESS_AGENT_ID,
+      sessionKey: `agent:${WINDOWS_NODE_MXC_READINESS_AGENT_ID}:${windowsNodeMxcReadinessSessionKey(transitionId)}`,
+    });
     const readinessCalls = envelopes.filter(
       (entry) => entry.command === WINDOWS_NODE_MXC_READINESS_COMMAND,
     );

@@ -184,10 +184,10 @@ export function prepareWeixinPluginResource({
     }
     const manifest = writeWeixinRuntimeManifest(staging);
     if (
-      manifest.sdkCompatibility !== "2026.10.10" ||
+      manifest.sdkCompatibility !== "2026.11.13" ||
       !fs.existsSync(path.join(staging, "dist", "index.js"))
     ) {
-      throw new Error("The staged Weixin runtime is not compatible with OpenClaw 2026.10.10");
+      throw new Error("The staged Weixin runtime is not compatible with OpenClaw 2026.11.13");
     }
     fs.rmSync(destination, { recursive: true, force: true });
     fs.renameSync(staging, destination);

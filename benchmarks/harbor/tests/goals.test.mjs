@@ -391,6 +391,9 @@ test("Goals profiles need only model credentials and use explicit isolated agent
         await fs.readFile(path.join(profile, "state/openclaw.json"), "utf8"),
       );
       assert.equal(saved.agents.ownership, "explicit");
+      assert.equal(saved.agents.defaults.heartbeat, undefined);
+      assert.equal(saved.meta.migrations.skillWorkshopPlugin, true);
+      assert.equal(saved.cron.enabled, false);
       assert.deepEqual(Object.keys(saved.agents.entries), expectations[id].agentIds);
       assert.deepEqual(saved.tools.allow, expectations[id].allowedTools);
       assert.equal(saved.plugins.entries["microclaw-todos"].enabled, true);

@@ -692,7 +692,12 @@ export async function runWindowsNodeMxcSmoke(
   });
   const profile = "full-smoke";
   const log = dependencies.log ?? console.info;
-  const deniedOutsideRoot = await invokeDeniedCwdSmoke(gateway, nodeId, log);
+  const deniedOutsideRoot = await invokeDeniedCwdSmoke(
+    gateway,
+    nodeId,
+    authorization.transitionId,
+    log,
+  );
   const execution = await invokeInternalReadinessProbe(
     gateway,
     nodeId,
@@ -721,6 +726,7 @@ export async function runWindowsNodeMxcSmoke(
 async function invokeDeniedCwdSmoke(
   gateway: WindowsNodeMxcGateway,
   nodeId: string,
+  transitionId: string,
   log: (message: string) => void,
 ): Promise<MxcSmokeResult> {
   try {
@@ -731,6 +737,10 @@ async function invokeDeniedCwdSmoke(
         command: ["C:\\Windows\\System32\\hostname.exe"],
         cwd: "C:\\Windows",
         timeoutMs: 15_000,
+        // system.run's Gateway policy resolves the owner from the session key alone.
+        // Keep this routing key separate from the native readiness proof session contract.
+        agentId: WINDOWS_NODE_MXC_READINESS_AGENT_ID,
+        sessionKey: `agent:${WINDOWS_NODE_MXC_READINESS_AGENT_ID}:${windowsNodeMxcReadinessSessionKey(transitionId)}`,
       },
       timeoutMs: 20_000,
       idempotencyKey: randomUUID(),

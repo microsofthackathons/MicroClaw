@@ -1,3 +1,4 @@
+import { getGatewayProcessStdio } from "../gateway-lifecycle";
 import { spawn } from "node:child_process";
 import { createHash, generateKeyPairSync, randomUUID } from "node:crypto";
 import { once } from "node:events";
@@ -261,6 +262,8 @@ describe.skipIf(
     fs.writeFileSync(
       configPath,
       JSON.stringify({
+        meta: { migrations: { skillWorkshopPlugin: true } },
+        cron: { enabled: false },
         gateway: { mode: "local", bind: "loopback", port, auth: { mode: "token", token } },
         logging: { file: path.join(root, "gateway.log") },
         agents: {
@@ -268,7 +271,7 @@ describe.skipIf(
           entries: { main: { skills: [] } },
           defaults: {
             workspace: path.join(root, "workspace"),
-            heartbeat: { every: "0m" },
+
             model: { primary: "fixture/approval-fixture" },
           },
         },
@@ -309,7 +312,7 @@ describe.skipIf(
     const env = Object.fromEntries(
       Object.entries(process.env).filter(
         ([key]) =>
-          !/TOKEN|KEY|SECRET|PASSWORD|CREDENTIAL|^MICROCLAW_|^OPENCLAW_|^NODE_OPTIONS$|^ELECTRON_/i.test(
+          !/TOKEN|KEY|SECRET|PASSWORD|CREDENTIAL|^MICROCLAW_|^OPENCLAW_|^NODE_OPTIONS$|^NODE_ENV$|^VITEST|^ELECTRON_/i.test(
             key,
           ),
       ),
@@ -351,14 +354,14 @@ describe.skipIf(
         String(port),
         "--allow-unconfigured",
       ],
-      { cwd: root, env, windowsHide: true, stdio: ["pipe", "pipe", "pipe"] },
+      { cwd: root, env, windowsHide: true, stdio: getGatewayProcessStdio() },
     );
     let log = "";
-    child.stdout.on("data", (data) => {
+    child.stdout!.on("data", (data) => {
       log += data;
       fs.appendFileSync(path.join(root, "test-gateway-live.log"), data);
     });
-    child.stderr.on("data", (data) => {
+    child.stderr!.on("data", (data) => {
       log += data;
       fs.appendFileSync(path.join(root, "test-gateway-live.log"), data);
     });
@@ -383,14 +386,17 @@ describe.skipIf(
         async () => {
           if (child.exitCode !== null) throw new Error(log);
           expect(
-            (await fetch(`http://127.0.0.1:${port}/healthz`, { signal: AbortSignal.timeout(2000) }))
+            (await fetch(`http://127.0.0.1:${port}/readyz`, { signal: AbortSignal.timeout(2000) }))
               .ok,
           ).toBe(true);
         },
-        { timeout: 90_000, interval: 500 },
+        { timeout: 180_000, interval: 500 },
       );
       client.start();
       await vi.waitFor(() => expect(client.connected).toBe(true), { timeout: 20_000 });
+      // The inference fixture must be published before testing the separate
+      // system-agent proposal flow; core readiness can precede catalog publication.
+      await client.request("models.list", {}, 90_000);
       await client.sendChat("agent:main:main", "Create the bookkeeper Agent now.");
       await vi.waitFor(() => expect(service.snapshot().requests[0]?.state).toBe("pending"), {
         timeout: 180_000,
@@ -442,7 +448,7 @@ describe.skipIf(
     } finally {
       service.disconnect();
       client.stop();
-      child.stdin.end();
+      child.stdin!.end();
       if (child.exitCode === null) {
         await Promise.race([once(child, "exit"), new Promise((done) => setTimeout(done, 10_000))]);
         if (child.exitCode === null) child.kill();

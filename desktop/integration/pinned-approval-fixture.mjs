@@ -1,5 +1,7 @@
 import { spawnSync } from "node:child_process";
-import { readFileSync } from "node:fs";
+import assert from "node:assert/strict";
+import { readFileSync, mkdtempSync, mkdirSync, rmSync, realpathSync } from "node:fs";
+import { tmpdir } from "node:os";
 import path from "node:path";
 import { URL, pathToFileURL } from "node:url";
 import ts from "typescript";
@@ -7,7 +9,7 @@ import ts from "typescript";
 export function resolvePinnedBaseExecApprovalDecision(params) {
   const packageDir = process.env.MICROCLAW_OPENCLAW_TEST_PACKAGE_DIR;
   if (!packageDir) throw new Error("MICROCLAW_OPENCLAW_TEST_PACKAGE_DIR is required");
-  const filename = path.join(packageDir, "dist", "bash-tools-BpD5km6h.mjs");
+  const filename = path.join(packageDir, "dist", "bash-tools-DjU6PHPe.mjs");
   const ast = ts.createSourceFile(
     filename,
     readFileSync(filename, "utf8"),
@@ -29,7 +31,7 @@ export function runPinnedApprovalRequests(
 ) {
   const packageDir = process.env.MICROCLAW_OPENCLAW_TEST_PACKAGE_DIR;
   if (!packageDir) throw new Error("MICROCLAW_OPENCLAW_TEST_PACKAGE_DIR is required");
-  const filename = path.join(packageDir, "dist", "bash-tools.exec-approval-request-IQeW1aI0.mjs");
+  const filename = path.join(packageDir, "dist", "bash-tools.exec-approval-request-CszPWCVs.mjs");
   const source = readFileSync(filename, "utf8");
   const ast = ts.createSourceFile(filename, source, ts.ScriptTarget.Latest, true);
   function declaration(name) {
@@ -58,36 +60,36 @@ export function runPinnedApprovalRequests(
     return node.getText(ast);
   }
   const producers = {
-    attempt: sdkFunction("embedded-agent-w-EKmRVf.mjs", "withPreparedEmbeddedGatewayTools"),
+    attempt: sdkFunction("embedded-agent-DQEfqjPu.mjs", "withPreparedEmbeddedGatewayTools"),
     caller: sdkFunction(
-      "gateway-caller-context-C-_kezG_.mjs",
+      "gateway-caller-context-Dw9IijqV.mjs",
       "createAdmittedGatewayToolCallerIdentity",
     ),
     receipt: [
-      sdkFunction("gateway-caller-context-C-_kezG_.mjs", "composeReceiptAuthority"),
-      sdkFunction("gateway-caller-context-C-_kezG_.mjs", "captureGatewayToolReceiptAssertion"),
+      sdkFunction("gateway-caller-context-Dw9IijqV.mjs", "composeReceiptAuthority"),
+      sdkFunction("gateway-caller-context-Dw9IijqV.mjs", "captureGatewayToolReceiptAssertion"),
     ].join("\n"),
-    assertion: sdkFunction(
-      "admitted-run-context-BWkQpJz9.mjs",
-      "captureAdmittedRunActiveAssertion",
-    ),
-    runtime: sdkFunction("gateway-RgmK3f47.mjs", "resolveAgentRuntimeIdentityForGatewayTool"),
+    assertion: [
+      sdkFunction("admitted-run-context-xwC9VVgE.mjs", "scopeOperatorAccessDecisions"),
+      sdkFunction("admitted-run-context-xwC9VVgE.mjs", "captureAdmittedRunActiveAssertion"),
+    ].join("\n"),
+    runtime: sdkFunction("gateway-Bf9f0Pcc.mjs", "resolveAgentRuntimeIdentityForGatewayTool"),
     client: sdkFunction(
-      "server-plugin-runtime-client-CN_qrc-x.mjs",
+      "server-plugin-runtime-client-MfbMzJ4U.mjs",
       "projectPluginRuntimeClientExecution",
     ),
   };
   const identityModuleUrl = pathToFileURL(
-    path.join(packageDir, "dist", "agent-runtime-identity-token-n9vMsjav.mjs"),
+    path.join(packageDir, "dist", "agent-runtime-identity-token-DO1DKFFX.mjs"),
   ).href;
   const sourceAuthorityModuleUrl = pathToFileURL(
-    path.join(packageDir, "dist", "session-source-authority-h1UO3u0I.mjs"),
+    path.join(packageDir, "dist", "session-source-authority-Cun3s-rH.mjs"),
   ).href;
-  const modulePath = path.join(packageDir, "dist", "exec-approval-DbnOAIQO.mjs");
+  const modulePath = path.join(packageDir, "dist", "exec-approval-CgjW74vJ.mjs");
   const handlerSource = readFileSync(modulePath, "utf8");
   const alias =
     /createExecApprovalHandlers as (\w+)/.exec(handlerSource)?.[1] ??
-    (/export \{ createExecApprovalHandlers \}/.test(handlerSource)
+    (/export\s*\{\s*createExecApprovalHandlers\s*\}/.test(handlerSource)
       ? "createExecApprovalHandlers"
       : undefined);
   if (!alias) throw new Error("Pinned approval handler export missing");
@@ -103,7 +105,7 @@ export function runPinnedApprovalRequests(
     const producer = ${JSON.stringify(producers)};
     const vm = await import("node:vm");
     const fs = await import("node:fs/promises");
-    const { a: composeSessionSourceAssertion } = await import(${JSON.stringify(sourceAuthorityModuleUrl)});
+    const { s: composeSessionSourceAssertion } = await import(${JSON.stringify(sourceAuthorityModuleUrl)});
     const authority = { kind: "local",
       operationalRunInstance: { runId: "actual-run", instanceId: "actual-instance" },
       lifecycleGeneration: "test-only-lifecycle", claimId: "test-only-admission-claim" };
@@ -116,8 +118,8 @@ export function runPinnedApprovalRequests(
       const url = specifier.startsWith(".") ? new URL(specifier, identityModule.identifier).href : specifier;
       const imported = await import(url);
       const values = { ...imported, ...(specifier.includes("agent-run-registry-") ? {
-        l: () => authority,
-        j: value => value.kind === authority.kind &&
+        c: () => authority,
+        O: value => value.kind === authority.kind &&
           value.claimId === authority.claimId &&
           value.lifecycleGeneration === authority.lifecycleGeneration &&
           value.operationalRunInstance.runId === authority.operationalRunInstance.runId &&
@@ -137,6 +139,7 @@ export function runPinnedApprovalRequests(
       const captureAdmittedRunActiveAssertion = evaluate(producer.assertion,
         "captureAdmittedRunActiveAssertion", {
           delegatedAuthorityLeases,
+          decisions: {},
           composeSessionSourceAssertion,
           readAgentRunDelegatedAuthorityFailure: () => undefined,
           captureAgentRunDelegatedSourceAssertion: (value, refuse) => {
@@ -151,6 +154,8 @@ export function runPinnedApprovalRequests(
         "createAdmittedGatewayToolCallerIdentity", {
           getAdmittedRunDelegatedAuthority: context => delegatedAuthorityLeases.get(context)?.authority,
           readAdmittedRunOperatorAuthority: () => undefined,
+          captureRequesterOrigin: () => undefined,
+          captureGatewayContextResolver: value => value,
           getGatewayContextResolver: () => undefined,
           bindGatewayToolContextResolver: value => value,
           captureAdmittedRunActiveAssertion,
@@ -247,29 +252,61 @@ export function runPinnedApprovalRequests(
     }
     console.log("PINNED_APPROVAL_RESULT=" + JSON.stringify(results));
   `;
-  const child = spawnSync(
-    process.execPath,
-    ["--experimental-vm-modules", "--import", preload, "--input-type=module", "-e", script],
-    {
-      env: {
-        ...process.env,
-        MICROCLAW_WINDOWS_NODE_MXC_APPROVAL_COMPAT: "1",
-        MICROCLAW_MXC_APPROVAL_PRELOAD_INITIALIZED: "",
-        MICROCLAW_OPENCLAW_PACKAGE_DIR: packageDir,
-        MICROCLAW_MXC_APPROVAL_PROOF_SECRET: Buffer.alloc(32, 1).toString("base64"),
-        MICROCLAW_MXC_APPROVAL_PROOF_GATEWAY_GENERATION: "test-generation",
-        MICROCLAW_MXC_APPROVAL_PROOF_POLICY_FINGERPRINT: "b".repeat(64),
-        MICROCLAW_MXC_APPROVAL_PROOF_NODE_ID: "a".repeat(64),
-      },
-      encoding: "utf8",
-      timeout: 30_000,
-    },
+  const parent = realpathSync(tmpdir());
+  const fixtureRoot = mkdtempSync(path.join(parent, "microclaw-approval-fixture-"));
+  const environment = Object.fromEntries(
+    Object.entries(process.env).filter(
+      ([key]) =>
+        !/TOKEN|KEY|SECRET|PASSWORD|CREDENTIAL|^MICROCLAW_|^OPENCLAW_|^NODE_OPTIONS$|^NODE_ENV$|^VITEST|^ELECTRON_/i.test(
+          key,
+        ),
+    ),
   );
-  if (child.error || child.status !== 0)
-    throw new Error(`Pinned approval execution failed: ${child.error ?? child.stderr}`);
-  const result = child.stdout
-    .split(/\r?\n/)
-    .find((line) => line.startsWith("PINNED_APPROVAL_RESULT="));
-  if (!result) throw new Error("Pinned approval execution returned no fixture");
-  return JSON.parse(result.slice("PINNED_APPROVAL_RESULT=".length));
+  for (const dir of ["state", "home", "app-data", "local-app-data", "temp"])
+    mkdirSync(path.join(fixtureRoot, dir));
+  Object.assign(environment, {
+    OPENCLAW_STATE_DIR: path.join(fixtureRoot, "state"),
+    OPENCLAW_CONFIG_PATH: path.join(fixtureRoot, "state/openclaw.json"),
+    OPENCLAW_HOME: path.join(fixtureRoot, "home"),
+    USERPROFILE: path.join(fixtureRoot, "home"),
+    HOME: path.join(fixtureRoot, "home"),
+    APPDATA: path.join(fixtureRoot, "app-data"),
+    LOCALAPPDATA: path.join(fixtureRoot, "local-app-data"),
+    TEMP: path.join(fixtureRoot, "temp"),
+    TMP: path.join(fixtureRoot, "temp"),
+  });
+  try {
+    const child = spawnSync(
+      process.execPath,
+      ["--experimental-vm-modules", "--import", preload, "--input-type=module", "-e", script],
+      {
+        env: {
+          ...environment,
+          MICROCLAW_WINDOWS_NODE_MXC_APPROVAL_COMPAT: "1",
+          MICROCLAW_MXC_APPROVAL_PRELOAD_INITIALIZED: "",
+          MICROCLAW_OPENCLAW_PACKAGE_DIR: packageDir,
+          MICROCLAW_MXC_APPROVAL_PROOF_SECRET: Buffer.alloc(32, 1).toString("base64"),
+          MICROCLAW_MXC_APPROVAL_PROOF_GATEWAY_GENERATION: "test-generation",
+          MICROCLAW_MXC_APPROVAL_PROOF_POLICY_FINGERPRINT: "b".repeat(64),
+          MICROCLAW_MXC_APPROVAL_PROOF_NODE_ID: "a".repeat(64),
+        },
+        encoding: "utf8",
+        timeout: 30_000,
+      },
+    );
+    if (child.error || child.status !== 0)
+      throw new Error(`Pinned approval execution failed: ${child.error ?? child.stderr}`);
+    const result = child.stdout
+      .split(/\r?\n/)
+      .find((line) => line.startsWith("PINNED_APPROVAL_RESULT="));
+    if (!result) throw new Error("Pinned approval execution returned no fixture");
+    return JSON.parse(result.slice("PINNED_APPROVAL_RESULT=".length));
+  } finally {
+    assert.ok(
+      path.dirname(realpathSync(fixtureRoot)) === parent &&
+        path.basename(fixtureRoot).startsWith("microclaw-approval-fixture-"),
+      "Unsafe fixture cleanup",
+    );
+    rmSync(fixtureRoot, { recursive: true, force: true });
+  }
 }

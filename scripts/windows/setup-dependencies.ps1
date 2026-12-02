@@ -25,7 +25,7 @@
     跳过 Git 安装
 
 .PARAMETER OpenClawTag
-    OpenClaw npm 安装 tag (默认: 2026.10.10)
+    OpenClaw npm 安装 tag (默认: 2026.11.13)
 
 .EXAMPLE
     .\setup-dependencies.ps1
@@ -38,7 +38,7 @@ param(
     [ValidateSet("npmmirror", "tencent")]
     [string]$Mirror = "npmmirror",
     [switch]$SkipGit,
-    [string]$OpenClawTag = "2026.10.10"
+    [string]$OpenClawTag = "2026.11.13"
 )
 
 Set-StrictMode -Version Latest

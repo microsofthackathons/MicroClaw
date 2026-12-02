@@ -33,7 +33,7 @@ Notifications for the same Agent and destination coalesce into batches of at mos
 
 `<OpenClaw state>/microclaw-todos/todos.json` contains the versioned store. It is separate from transcripts, so conversation resets do not remove todos. Writes are serialized in one service and published atomically, with final invocation-authority checks, revision conflicts and bounded idempotency receipts. A writer lock prevents competing services. Corrupt storage is rejected rather than reset. Treat this directory as private application state, not an Agent-editable Markdown file.
 
-The packaged runtime contains only `package.json`, `openclaw.plugin.json`, `index.mjs` and `store.mjs`. Desktop startup verifies the OpenClaw 2026.10.10 pin, publishes a content-addressed copy, and checks every file before reuse. Explicit plugin disables, deny entries and finite tool allowlists remain authoritative.
+The packaged runtime contains only `package.json`, `openclaw.plugin.json`, `index.mjs` and `store.mjs`. Desktop startup verifies the OpenClaw 2026.11.13 pin, publishes a content-addressed copy, and checks every file before reuse. Explicit plugin disables, deny entries and finite tool allowlists remain authoritative.
 
 ## Verification
 

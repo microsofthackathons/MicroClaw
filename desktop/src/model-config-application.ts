@@ -168,12 +168,12 @@ export async function applyGatewayConfiguration(
   if (snapshot.valid !== true || typeof snapshot.hash !== "string" || !snapshot.hash)
     throw new Error("The Gateway configuration is unavailable or invalid");
   const reloadMode = object(object(object(params.expectedConfig).gateway).reload).mode;
-  // Verified against the pinned 2026.10.10 handler. Older runtimes retain config.apply.
+  // Reviewed 10.10 and 11.13 handlers retain revision-guarded config.set.
   // config.set still validates and revision-guards the write; the loop below confirms
   // the exact runtime revision before the surrounding MXC transaction can resume.
   const useConnectionSet = Boolean(
     params.connectionProvider &&
-    gateway.serverVersion?.split("+", 1)[0] === "2026.10.10" &&
+    ["2026.10.10", "2026.11.13"].includes(gateway.serverVersion?.split("+", 1)[0] ?? "") &&
     gateway.methods.includes("config.set") &&
     (reloadMode === undefined || reloadMode === "hot" || reloadMode === "hybrid"),
   );

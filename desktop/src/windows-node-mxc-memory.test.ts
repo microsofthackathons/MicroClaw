@@ -59,9 +59,7 @@ describe.skipIf(!publishedPackage)("installed OpenClaw scoped memory recall", ()
         const stateModules = readdirSync(dist).filter(
           (name) =>
             /^plugin-state-store-.*\.mjs$/.test(name) &&
-            readFileSync(join(dist, name), "utf8").includes(
-              "export { createPluginStateKeyedStore,",
-            ),
+            readFileSync(join(dist, name), "utf8").includes("createPluginStateKeyedStore as i"),
         );
         expect(stateModules).toHaveLength(1);
         const result = spawnSync(
@@ -75,7 +73,7 @@ import { readFileSync, symlinkSync } from "node:fs";
 import { join } from "node:path";
 const { createMemoryGetTool, createMemorySearchTool } = await import(${JSON.stringify(pathToFileURL(join(dist, toolModules[0])).href)});
 const { configureMemoryCoreDreamingState } = await import(${JSON.stringify(pathToFileURL(join(dist, "extensions", "memory-core", "api.js")).href)});
-const { createPluginStateKeyedStore } = await import(${JSON.stringify(pathToFileURL(join(dist, stateModules[0])).href)});
+const { i: createPluginStateKeyedStore } = await import(${JSON.stringify(pathToFileURL(join(dist, stateModules[0])).href)});
 // Supply the same SQLite host service as plugin registration, using only the isolated state directory.
 configureMemoryCoreDreamingState((options) => createPluginStateKeyedStore("memory-core", options));
 const config = JSON.parse(readFileSync(process.env.OPENCLAW_CONFIG_PATH, "utf8"));

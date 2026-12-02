@@ -1,3 +1,4 @@
+import { getGatewayProcessStdio } from "./gateway-lifecycle";
 import { spawn } from "node:child_process";
 import { createHash, generateKeyPairSync, randomUUID } from "node:crypto";
 import { once } from "node:events";
@@ -46,12 +47,14 @@ describe.skipIf(
       fs.writeFileSync(
         configPath,
         JSON.stringify({
+          meta: { migrations: { skillWorkshopPlugin: true } },
+          cron: { enabled: false },
           gateway: { mode: "local", bind: "loopback", port, auth: { mode: "token", token } },
           logging: { file: path.join(root, "gateway.log") },
           agents: {
             ownership: "explicit",
             entries: { main: { skills: [] } },
-            defaults: { workspace: path.join(root, "workspace"), heartbeat: { every: "0m" } },
+            defaults: { workspace: path.join(root, "workspace") },
           },
           models: {
             mode: "merge",
@@ -74,7 +77,7 @@ describe.skipIf(
       const env: NodeJS.ProcessEnv = Object.fromEntries(
         Object.entries(process.env).filter(
           ([key]) =>
-            !/TOKEN|KEY|SECRET|PASSWORD|CREDENTIAL|^MICROCLAW_|^OPENCLAW_|^NODE_OPTIONS$|^ELECTRON_/i.test(
+            !/TOKEN|KEY|SECRET|PASSWORD|CREDENTIAL|^MICROCLAW_|^OPENCLAW_|^NODE_OPTIONS$|^NODE_ENV$|^VITEST|^ELECTRON_/i.test(
               key,
             ),
         ),
@@ -105,14 +108,14 @@ describe.skipIf(
           "loopback",
           "--allow-unconfigured",
         ],
-        { cwd: packageDir, env, stdio: ["pipe", "pipe", "pipe"], windowsHide: true },
+        { cwd: packageDir, env, stdio: getGatewayProcessStdio(), windowsHide: true },
       );
       let output = "";
       const capture = (chunk: Buffer) => {
         output = (output + chunk.toString()).slice(-8000);
       };
-      child.stdout.on("data", capture);
-      child.stderr.on("data", capture);
+      child.stdout!.on("data", capture);
+      child.stderr!.on("data", capture);
       const client = new GatewayClient({ port, token });
       const samples: Array<{
         method: string;
@@ -122,18 +125,18 @@ describe.skipIf(
         warmup: boolean;
       }> = [];
       try {
-        const deadline = Date.now() + 90_000;
+        const deadline = Date.now() + 180_000;
         while (true) {
           if (child.exitCode !== null) throw new Error(output.replaceAll(token, "[fixture-token]"));
           try {
-            if ((await fetch(`http://127.0.0.1:${port}/healthz`)).ok) break;
+            if ((await fetch(`http://127.0.0.1:${port}/readyz`)).ok) break;
           } catch {}
           if (Date.now() >= deadline) throw new Error("Isolated Gateway startup timed out");
           await delay(250);
         }
         client.start();
         await vi.waitFor(() => expect(client.connected).toBe(true), { timeout: 20_000 });
-        expect(client.serverVersion).toBe("2026.10.10");
+        expect(client.serverVersion).toBe("2026.11.13");
         expect(client.methods).toContain("config.set");
         const generation = client.connectionGeneration;
         type FixtureConfig = {
@@ -281,10 +284,14 @@ describe.skipIf(
             models: { "minimax/MiniMax-M3": {} },
           };
           const snapshot = await client.request<{ hash: string }>("config.get", {});
-          await client.request("config.set", {
-            baseHash: snapshot.hash,
-            raw: JSON.stringify(prepared),
-          });
+          await client.request(
+            "config.set",
+            {
+              baseHash: snapshot.hash,
+              raw: JSON.stringify(prepared),
+            },
+            90_000,
+          );
           await vi.waitFor(
             async () => {
               const applied = await client.request<{
@@ -294,7 +301,7 @@ describe.skipIf(
               expect(applied.configRevisionHash).toBeTruthy();
               expect(applied.appliedConfigHash).toBe(applied.configRevisionHash);
             },
-            { timeout: 30_000, interval: 100 },
+            { timeout: 90_000, interval: 100 },
           );
           const before = readConfig();
           const next = removeProviderConnectionConfig(
@@ -326,7 +333,7 @@ describe.skipIf(
         }
       } finally {
         client.stop();
-        child.stdin.end();
+        child.stdin!.end();
         if (child.exitCode === null && child.signalCode === null) {
           const exited = once(child, "exit");
           const timer = setTimeout(() => child.kill(), 15_000);
@@ -339,6 +346,6 @@ describe.skipIf(
         fs.rmSync(root, { recursive: true, force: true });
       }
     },
-    240_000,
+    600_000,
   );
 });

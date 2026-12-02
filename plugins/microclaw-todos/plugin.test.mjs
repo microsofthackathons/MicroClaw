@@ -90,7 +90,7 @@ function fixture(t) {
   const cfg = structuredClone(config);
   const api = {
     runtime: {
-      version: "2026.10.10",
+      version: "2026.11.13",
       config: { current: () => cfg },
       gateway: {
         request: async (...args) => {

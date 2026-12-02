@@ -18,7 +18,7 @@ it("publishes a pinned immutable bundle and refuses modified cached source", () 
   const root = fs.mkdtempSync(path.join(os.tmpdir(), "todo-runtime-"));
   roots.push(root);
   fs.mkdirSync(path.join(root, "host"));
-  fs.writeFileSync(path.join(root, "host/package.json"), JSON.stringify({ version: "2026.10.10" }));
+  fs.writeFileSync(path.join(root, "host/package.json"), JSON.stringify({ version: "2026.11.13" }));
   const source = path.resolve("../plugins/microclaw-todos");
   expect(resolveTodoPluginRoot(false, "unused")).toBe(source);
   const runtime = prepareTodoRuntime(source, root, path.join(root, "host"));

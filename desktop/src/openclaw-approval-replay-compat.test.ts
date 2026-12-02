@@ -209,7 +209,7 @@ describe("pinned OpenClaw package validation", () => {
     "toString",
   ])("rejects an unpinned OpenClaw version: %s", (version) => {
     expect(() => validatePinnedOpenClawApprovalPackage(createPackage(version))).toThrow(
-      /requires OpenClaw 2026\.10\.10/,
+      /requires OpenClaw 2026\.11\.13/,
     );
   });
 
@@ -328,38 +328,50 @@ console.log("APPROVAL_ORIGIN_RESULT=" + JSON.stringify(captured));
         readFileSync(join(publishedPackage!, "package.json"), "utf8"),
       ).version;
       expect(targets.map((target: { module: string }) => target.module)).toEqual(
-        version === "2026.10.10"
+        version === "2026.11.13"
           ? [
-              "nodes-CXMBO_AM.mjs",
-              "node-invoke-plugin-policy-D_JIgmYG.mjs",
-              "node-registry-private-Cf6NE86i.mjs",
-              "system-run-approval-plan-BzxkNWfX.mjs",
-              "exec-approval-DuJx32oo.mjs",
-              "bash-tools-B7jTXO_k.mjs",
-              "openclaw-tools-Wz412ubE.mjs",
-              "service-pOwE_Xvo.mjs",
+              "nodes-CLOtibGo.mjs",
+              "node-invoke-plugin-policy-C2WXGPdA.mjs",
+              "node-registry-private-SxRDxipR.mjs",
+              "system-run-approval-plan-URJzUXZJ.mjs",
+              "exec-approval-CgjW74vJ.mjs",
+              "bash-tools-DjU6PHPe.mjs",
+              "bash-tools.descriptions-D1dfFunY.mjs",
+              "web-fetch-Dww3jVJY.mjs",
+              "service-BnXeWfHi.mjs",
             ]
-          : version === "2026.10.5"
+          : version === "2026.10.10"
             ? [
-                "nodes-50M4rpyG.mjs",
-                "node-invoke-plugin-policy-C3OHtaj0.mjs",
-                "node-registry-private-Cy7k5cze.mjs",
-                "system-run-approval-plan-B2O_CKga.mjs",
-                "exec-approval-DbnOAIQO.mjs",
-                "bash-tools-BpD5km6h.mjs",
-                "openclaw-tools-BzG0r_Mx.mjs",
-                "service-BlXGdNfC.mjs",
+                "nodes-CXMBO_AM.mjs",
+                "node-invoke-plugin-policy-D_JIgmYG.mjs",
+                "node-registry-private-Cf6NE86i.mjs",
+                "system-run-approval-plan-BzxkNWfX.mjs",
+                "exec-approval-DuJx32oo.mjs",
+                "bash-tools-B7jTXO_k.mjs",
+                "openclaw-tools-Wz412ubE.mjs",
+                "service-pOwE_Xvo.mjs",
               ]
-            : [
-                "nodes-Cl-Air2F.mjs",
-                "node-invoke-plugin-policy-GeGCY71G.mjs",
-                "node-registry-private-CyaYRwVd.mjs",
-                "system-run-approval-plan-Cu-Ftdkp.mjs",
-                "exec-approval-BKqqOMdp.mjs",
-                "bash-tools-DQS9-f8q.mjs",
-                "openclaw-tools-BA3mvtXt.mjs",
-                "service-B3JlUlHg.mjs",
-              ],
+            : version === "2026.10.5"
+              ? [
+                  "nodes-50M4rpyG.mjs",
+                  "node-invoke-plugin-policy-C3OHtaj0.mjs",
+                  "node-registry-private-Cy7k5cze.mjs",
+                  "system-run-approval-plan-B2O_CKga.mjs",
+                  "exec-approval-DbnOAIQO.mjs",
+                  "bash-tools-BpD5km6h.mjs",
+                  "openclaw-tools-BzG0r_Mx.mjs",
+                  "service-BlXGdNfC.mjs",
+                ]
+              : [
+                  "nodes-Cl-Air2F.mjs",
+                  "node-invoke-plugin-policy-GeGCY71G.mjs",
+                  "node-registry-private-CyaYRwVd.mjs",
+                  "system-run-approval-plan-Cu-Ftdkp.mjs",
+                  "exec-approval-BKqqOMdp.mjs",
+                  "bash-tools-DQS9-f8q.mjs",
+                  "openclaw-tools-BA3mvtXt.mjs",
+                  "service-B3JlUlHg.mjs",
+                ],
       );
       for (const target of targets) {
         const patched = target.patch(target.original.toString("utf8"));
@@ -370,6 +382,43 @@ console.log("APPROVAL_ORIGIN_RESULT=" + JSON.stringify(captured));
         });
         expect(checked.error).toBeUndefined();
         expect(checked.status, checked.stderr).toBe(0);
+        if (version === "2026.11.13") {
+          if (target.module.startsWith("nodes-")) {
+            expect(patched.indexOf("c.projectDecisionIfActive")).toBeLessThan(
+              patched.indexOf("microclawApprovalProofRequest:"),
+            );
+            expect(patched).toContain(
+              "attachMicroclawNodeApprovalProof(dispatchParams,y.microclawApprovalProofRequest)",
+            );
+          }
+          if (target.module.startsWith("node-invoke-plugin-policy-")) {
+            expect(patched).toContain("params:microclawRequestParams");
+            expect(patched).toContain("e.onNodeCommandDispatchPreparing?.(microclawRequestParams)");
+          }
+          if (target.module.startsWith("node-registry-private-")) {
+            const dispatch = patched.indexOf("t.onDispatchPreparing?.(t.params)");
+            expect(dispatch).toBeGreaterThan(patched.indexOf("t.isDispatchAuthorized?.()"));
+            expect(dispatch).toBeLessThan(patched.lastIndexOf("prepareNodeInvokeRequest({id:l"));
+            expect(patched).toContain("node pairing changed before dispatch");
+          }
+          if (target.module.startsWith("bash-tools-")) {
+            expect(patched).toContain('G!=="node"');
+            expect(patched).toContain("microclawUnresolvedRunKey");
+            expect(patched).toContain("logMicroclawMxcApprovalContext");
+          }
+          if (target.module.startsWith("service-")) {
+            const fence = patched.indexOf(
+              "const microclawFenceRaw",
+              patched.indexOf("async function start(e)"),
+            );
+            expect(fence).toBeGreaterThan(patched.indexOf("await recoverCronRuns(e)"));
+            expect(fence).toBeLessThan(patched.indexOf("await startCronScheduler(e,r)"));
+            expect(patched.indexOf("const ackPath")).toBeGreaterThan(
+              patched.indexOf("await startCronScheduler(e,r)"),
+            );
+          }
+          continue;
+        }
         if (target.module.startsWith("nodes-")) {
           expect(patched.indexOf("manager.projectDecisionIfActive")).toBeLessThan(
             patched.indexOf("microclawApprovalProofRequest: {"),
@@ -461,7 +510,7 @@ const dist = join(process.env.MICROCLAW_OPENCLAW_PACKAGE_DIR, "dist");
 const files = readdirSync(dist);
 const paths = [
   join(dist, "extensions", "canvas", "index.js"),
-  join(dist, files.find(name => /^node-eligibility-.*\\.mjs$/.test(name))),
+  join(dist, files.find(name => /^node-eligibility-.*\\.mjs$/.test(name)) ?? "tool-schema-CSM3HUJX.mjs"),
   join(dist, files.find(name => /^tool-.*\\.mjs$/.test(name) && readFileSync(join(dist, name), "utf8").includes("function createCanvasTool("))),
 ];
 const seen = new Set();

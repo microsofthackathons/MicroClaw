@@ -79,9 +79,8 @@ export function ensureExplicitAgentOwnership(
         defaults[key] = { ...(isRecord(current) ? current : {}), agentId: legacyDefaultAgentId };
       }
     };
-    if (defaults.heartbeat === undefined && !roster.some(({ config: entry }) => entry.heartbeat)) {
-      materialize("heartbeat");
-    }
+    // Heartbeats are automations in 11.13. Leave legacy authored values for
+    // Doctor to migrate; never introduce a retired heartbeat key ourselves.
     materialize("systemAgent");
     if (legacyDefaultAgentId !== "main") materialize("authInheritance");
     const store = isRecord(config.session) ? config.session.store : undefined;
