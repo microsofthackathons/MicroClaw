@@ -106,7 +106,10 @@ export class WeixinRemoteApprovalTransport {
     const socket = net.createConnection(pipe);
     socket.setEncoding("utf8");
     this.socket = socket;
-    socket.on("data", (chunk) => this.onData(chunk));
+    socket.on("data", (chunk) => {
+      if (typeof chunk !== "string") { this.disconnect(); return; }
+      this.onData(chunk);
+    });
     socket.on("close", () => this.disconnect());
     socket.on("error", () => this.disconnect());
     await new Promise<void>((resolve, reject) => {

@@ -3,7 +3,11 @@ import type { WeixinApiOptions } from "../api/api.js";
 import { logger } from "../util/logger.js";
 import { getMimeFromFilename } from "../media/mime.js";
 import { sendFileMessageWeixin, sendImageMessageWeixin, sendVideoMessageWeixin } from "./send.js";
-import { uploadFileAttachmentToWeixin, uploadFileToWeixin, uploadVideoToWeixin } from "../cdn/upload.js";
+import {
+  uploadFileAttachmentToWeixin,
+  uploadFileToWeixin,
+  uploadVideoToWeixin,
+} from "../cdn/upload.js";
 
 /**
  * Upload a local file and send it as a weixin message, routing by MIME type:
@@ -22,6 +26,7 @@ export async function sendWeixinMediaFile(params: {
     contextToken?: string;
     runId?: string;
     isActive?: () => boolean;
+    accountId?: string;
   };
   cdnBaseUrl: string;
 }): Promise<{ messageId: string }> {
@@ -47,7 +52,7 @@ export async function sendWeixinMediaFile(params: {
       `[weixin] sendWeixinMediaFile: video upload done filekey=${uploaded.filekey} size=${uploaded.fileSize}`,
     );
     assertActive();
-    return sendVideoMessageWeixin({ to, text, uploaded, opts });
+    return sendVideoMessageWeixin({ to, text, uploaded, opts, filePath, mediaMime: mime });
   }
 
   if (mime.startsWith("image/")) {
@@ -63,7 +68,7 @@ export async function sendWeixinMediaFile(params: {
       `[weixin] sendWeixinMediaFile: image upload done filekey=${uploaded.filekey} size=${uploaded.fileSize}`,
     );
     assertActive();
-    return sendImageMessageWeixin({ to, text, uploaded, opts });
+    return sendImageMessageWeixin({ to, text, uploaded, opts, filePath, mediaMime: mime });
   }
 
   // File attachment: pdf, doc, zip, etc.
@@ -83,5 +88,5 @@ export async function sendWeixinMediaFile(params: {
     `[weixin] sendWeixinMediaFile: file upload done filekey=${uploaded.filekey} size=${uploaded.fileSize}`,
   );
   assertActive();
-  return sendFileMessageWeixin({ to, text, fileName, uploaded, opts });
+  return sendFileMessageWeixin({ to, text, fileName, uploaded, opts, filePath, mediaMime: mime });
 }

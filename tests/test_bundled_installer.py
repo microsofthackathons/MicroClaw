@@ -1,5 +1,6 @@
 import json
 import os
+import shutil
 import tempfile
 import unittest
 import zipfile
@@ -55,6 +56,24 @@ class BundledInstallerTests(unittest.TestCase):
                 "resources/openclaw.asar",
             ):
                 archive.writestr(name, "new-" + name)
+            archive.writestr(
+                "resources/openclaw-weixin/package.json",
+                json.dumps(
+                    {
+                        "name": "@tencent-weixin/openclaw-weixin",
+                        "version": "2.4.10",
+                        "microclaw": {"nativeAccountStorageVersion": 1},
+                    }
+                ),
+            )
+            archive.writestr(
+                "resources/openclaw-weixin/microclaw-runtime.json",
+                json.dumps(
+                    {
+                        "treeSha256": "a" * 64,
+                    }
+                ),
+            )
         self.setup._find_local_desktop_zip = Mock(return_value=self.archive)
         self.setup._desktop_install_is_current = Mock(return_value=False)
         self.addCleanup(self.close_transaction)
@@ -65,6 +84,11 @@ class BundledInstallerTests(unittest.TestCase):
 
     def run_helper(self, command, **_kwargs):
         if "--prepare-installer-runtime" in command:
+            shutil.copytree(
+                self.desktop / "resources/openclaw-weixin",
+                self.state / "extensions/openclaw-weixin",
+                dirs_exist_ok=True,
+            )
             package = self.runtime / "node_modules/openclaw"
             package.mkdir(parents=True, exist_ok=True)
             (package / "package.json").write_text(
@@ -75,7 +99,15 @@ class BundledInstallerTests(unittest.TestCase):
             return SimpleNamespace(
                 returncode=0,
                 stdout="MICROCLAW_INSTALLER_RUNTIME "
-                + json.dumps({"runtimeRoot": str(self.runtime)}),
+                + json.dumps({"runtimeRoot": str(self.runtime)})
+                + "\nMICROCLAW_INSTALLER_WEIXIN "
+                + json.dumps(
+                    {
+                        "nativeAccountStorageVersion": 1,
+                        "packageVersion": "2.4.10",
+                        "treeSha256": "a" * 64,
+                    }
+                ),
                 stderr="",
             )
         if command[-2:] == ["config", "validate"]:

@@ -11,12 +11,14 @@ import {
 
 describe("MXC WeChat remote approval activation", () => {
   const roots: string[] = [];
+  let configuredAccountIds: string[] = [];
 
   afterEach(() => {
     for (const root of roots.splice(0)) fs.rmSync(root, { recursive: true, force: true });
   });
 
   function fixture() {
+    configuredAccountIds = [];
     const stateDir = fs.mkdtempSync(path.join(os.tmpdir(), "microclaw-weixin-activation-"));
     roots.push(stateDir);
     const accountsDir = path.join(stateDir, "openclaw-weixin", "accounts");
@@ -29,7 +31,12 @@ describe("MXC WeChat remote approval activation", () => {
   function config(accountEnabled = true, pluginEnabled = true) {
     return {
       plugins: { entries: { "openclaw-weixin": { enabled: pluginEnabled } } },
-      channels: { "openclaw-weixin": { enabled: accountEnabled } },
+      channels: {
+        "openclaw-weixin": {
+          enabled: accountEnabled,
+          accounts: Object.fromEntries(configuredAccountIds.map((id) => [id, {}])),
+        },
+      },
     };
   }
 
@@ -42,10 +49,7 @@ describe("MXC WeChat remote approval activation", () => {
       allowlisted?: boolean;
     }>,
   ) {
-    fs.writeFileSync(
-      path.join(target.stateDir, "openclaw-weixin", "accounts.json"),
-      JSON.stringify(accounts.map((account) => account.accountId)),
-    );
+    configuredAccountIds = accounts.map((account) => account.accountId);
     for (const account of accounts) {
       fs.writeFileSync(
         path.join(target.accountsDir, `${account.accountId}.json`),
@@ -65,7 +69,7 @@ describe("MXC WeChat remote approval activation", () => {
     linkedAccountCount: 1,
     authenticatedAccountCount: 1,
     invariantState: "single",
-    account: { accountId: "owner@im.wechat", userId: "user@im.wechat" },
+    account: { accountId: "owner-im-wechat", userId: "user@im.wechat" },
     enableAvailable: true,
     unavailableReason: null,
   });
@@ -93,7 +97,7 @@ describe("MXC WeChat remote approval activation", () => {
     const target = fixture();
     writeAccounts(target, [
       {
-        accountId: "owner@im.wechat",
+        accountId: "owner-im-wechat",
         userId: "user@im.wechat",
         token: "token",
         allowlisted: true,
@@ -112,14 +116,14 @@ describe("MXC WeChat remote approval activation", () => {
     const target = fixture();
     writeAccounts(target, [
       {
-        accountId: "first@im.wechat",
-        userId: "first-owner@im.wechat",
+        accountId: "first-im-wechat",
+        userId: "first-owner-im-wechat",
         token: "first",
         allowlisted: true,
       },
       {
-        accountId: "second@im.wechat",
-        userId: "second-owner@im.wechat",
+        accountId: "second-im-wechat",
+        userId: "second-owner-im-wechat",
         token: "second",
         allowlisted: true,
       },
@@ -145,7 +149,7 @@ describe("MXC WeChat remote approval activation", () => {
     const target = fixture();
     writeAccounts(target, [
       {
-        accountId: "owner@im.wechat",
+        accountId: "owner-im-wechat",
         userId: "user@im.wechat",
         token: "token",
       },
@@ -175,7 +179,7 @@ describe("MXC WeChat remote approval activation", () => {
         enabled: true,
         owner: {
           contract: "microclaw.windows-weixin-remote-approval.v1",
-          accountId: "owner@im.wechat",
+          accountId: "owner-im-wechat",
           userId: "user@im.wechat",
           boundAt: "2026-10-20T00:00:00.000Z",
         },
@@ -205,7 +209,7 @@ describe("MXC WeChat remote approval activation", () => {
       enabled: true,
       owner: {
         contract: "microclaw.windows-weixin-remote-approval.v1" as const,
-        accountId: "owner@im.wechat",
+        accountId: "owner-im-wechat",
         userId: "user@im.wechat",
         boundAt: "2026-10-20T00:00:00.000Z",
       },
@@ -241,7 +245,7 @@ describe("MXC WeChat remote approval activation", () => {
           ...initial,
           account: {
             accountId: "replacement@im.wechat",
-            userId: "replacement-owner@im.wechat",
+            userId: "replacement-owner-im-wechat",
           },
         },
         selection: { enabled: true, owner: initial.account! },

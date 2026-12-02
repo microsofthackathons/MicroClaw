@@ -6,7 +6,7 @@ OpenClaw 的微信渠道插件，支持通过扫码完成登录授权。
 
 ## 兼容性
 
-本仓库维护上游 **2.4.6** 及适用于 **OpenClaw 2026.10.2+** 的本地 SDK 兼容与 MicroClaw 补丁；这不是腾讯发布的新 npm 版本，原始 vendor 压缩包及校验值保持不变。
+本仓库维护上游 **2.4.10** 及适用于 **OpenClaw 2026.11.13+** 的本地 SDK 兼容与 MicroClaw 补丁；这不是腾讯发布的新 npm 版本，上游发布文件与重打包来源记录见 [vendor/README.md](vendor/README.md)。
 
 MicroClaw 桌面构建通过 `desktop/scripts/prepare-weixin-plugin-resource.mjs` 准备内置插件：覆盖本仓库源码、编译两个入口，并生成内容哈希清单；打包运行时固定使用 OpenClaw **2026.11.13**。启动由自身管理的网关前，MicroClaw 会按清单校验已安装插件，即使包版本号相同也会替换过时内容，但不会替换账号状态。
 
@@ -14,11 +14,15 @@ MicroClaw 桌面构建通过 `desktop/scripts/prepare-weixin-plugin-resource.mjs
 
 | 插件版本 | OpenClaw 版本            | npm dist-tag | 状态   |
 |---------|--------------------------|--------------|--------|
-| 2.4.6 + MicroClaw 补丁 | >=2026.10.2 | 未发布 | MicroClaw 内置构建 |
-| 2.0.x   | >=2026.3.22              | `latest`     | 活跃   |
-| 1.0.x   | >=2026.1.0 <2026.3.22    | `legacy`     | 维护中 |
+| 2.4.10 + MicroClaw 补丁 | >=2026.11.13 | 未发布 | MicroClaw 内置构建 |
 
 > 插件在启动时会检查宿主版本，如果运行的 OpenClaw 版本超出支持范围，插件将拒绝加载。
+
+## 原生账号与授权存储
+
+MicroClaw 修补版使用 OpenClaw 原生渠道配置登记账号，使用原生 pairing 存储管理授权。微信 token 和协议状态继续保存在受保护的账号目录。登录、换号和注销通过本地 Gateway 的管理员流程完成，保留单活跃账号与 MXC 约束。
+
+旧 `accounts.json` 和 `*-allowFrom.json` 由新版安装器在验证备份后自动迁移、核对并归档退役；不要手动删除。已有原生存储标记时，旧 JSON 不会重新成为授权来源。实现与验证状态见 [迁移说明](../../docs/reference/weixin-native-state-migration.md)。
 
 ## 等待中的回合与用户回复
 
@@ -76,7 +80,7 @@ openclaw gateway restart
 openclaw channels login --channel openclaw-weixin
 ```
 
-每次扫码登录都会创建一个新的账号条目，支持多个微信号同时在线。
+MicroClaw 保留一个活跃微信账号；新的扫码登录会通过事务替换当前账号并撤销旧账号的活动授权。
 
 ## 多账号上下文隔离
 

@@ -20,7 +20,11 @@ export function stageWeixinRuntime(sourceDir, stageDir) {
     })) {
       const relative = path.join(relativeDir, entry.name);
       if (entry.isDirectory()) visit(relative);
-      else if (entry.isFile() && entry.name.endsWith(".ts") && !entry.name.endsWith(".test.ts")) {
+      else if (
+        entry.isFile() &&
+        /\.(?:ts|mjs)$/.test(entry.name) &&
+        !entry.name.endsWith(".test.ts")
+      ) {
         files.push(relative);
       }
     }
@@ -34,6 +38,14 @@ export function stageWeixinRuntime(sourceDir, stageDir) {
     fs.mkdirSync(path.dirname(stagedSource), { recursive: true });
     fs.writeFileSync(stagedSource, source);
     if (relative.endsWith(".d.ts")) continue;
+
+    if (relative.endsWith(".mjs")) {
+      const stagedRuntime = path.join(stageDir, "dist", relative);
+      fs.mkdirSync(path.dirname(stagedRuntime), { recursive: true });
+      fs.writeFileSync(stagedRuntime, source);
+      compiledCount++;
+      continue;
+    }
 
     const compiled = ts.transpileModule(source, {
       fileName: relative,

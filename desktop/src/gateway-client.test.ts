@@ -125,7 +125,7 @@ describe("GatewayClient WeChat QR login", () => {
 
     await expect(client.weixinLoginQrStart(params)).resolves.toEqual(result);
 
-    expect(request).toHaveBeenCalledExactlyOnceWith("web.login.start", {
+    expect(request).toHaveBeenCalledExactlyOnceWith("weixin.login.start", {
       ...params,
       channel: "openclaw-weixin",
     });
@@ -144,7 +144,7 @@ describe("GatewayClient WeChat QR login", () => {
     await client.weixinLoginQrWait(params);
 
     expect(request).toHaveBeenCalledExactlyOnceWith(
-      "web.login.wait",
+      "weixin.login.wait",
       {
         channel: "openclaw-weixin",
         accountId: "default",
@@ -204,7 +204,7 @@ describe("GatewayClient WeChat QR login", () => {
       Object.assign(client, { pending: new Map(), ws: { readyState: 1, send } });
       const response = client.weixinLoginQrWait({ accountId: "default", timeoutMs: 35_000 });
       const rejected = expect(response).rejects.toThrow(
-        "request 'web.login.wait' timed out after 65000ms",
+        "request 'weixin.login.wait' timed out after 65000ms",
       );
 
       await vi.advanceTimersByTimeAsync(65_000);

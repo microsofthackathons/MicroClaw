@@ -10,6 +10,8 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 import {
   prepareWeixinPluginResource,
   WEIXIN_RUNTIME_MANIFEST_CONTRACT,
+  WEIXIN_VENDOR_ARCHIVE_NAME,
+  WEIXIN_VENDOR_ARCHIVE_SHA256,
 } from "./prepare-weixin-plugin-resource.mjs";
 import { stageWeixinRuntime } from "./stage-weixin-runtime.mjs";
 
@@ -31,9 +33,12 @@ const supportedSdkPaths = new Set([
   "channel-config-schema",
   "account-id",
   "temp-path",
-  "file-lock",
+  "channel-ingress-runtime",
   "command-auth-native",
   "config-mutation",
+  "file-lock",
+  "cli-state-owner",
+  "process-runtime",
   "hook-runtime",
   "plugin-runtime",
   "channel-outbound",
@@ -42,17 +47,18 @@ const supportedSdkPaths = new Set([
 let tempDir;
 let stageDir;
 let compiledCount;
+let nativeRuntime;
 const previousStateDir = process.env.OPENCLAW_STATE_DIR;
 
-before(() => {
+before(async () => {
   tempDir = fs.mkdtempSync(path.join(os.tmpdir(), "microclaw-weixin-sdk-"));
   process.env.OPENCLAW_STATE_DIR = path.join(tempDir, "state");
   stageDir = path.join(tempDir, "plugin");
   fs.mkdirSync(stageDir);
-  const archive = path.join(sourceDir, "vendor", "tencent-weixin-openclaw-weixin-2.4.6.tgz");
+  const archive = path.join(sourceDir, "vendor", WEIXIN_VENDOR_ARCHIVE_NAME);
   assert.equal(
     createHash("sha256").update(fs.readFileSync(archive)).digest("hex"),
-    "ef1c3600ca2fc0ee9076c1327af1e0d5d2e8e19fbb61e9f56c961fcde0bd07f6",
+    WEIXIN_VENDOR_ARCHIVE_SHA256,
   );
   execFileSync("tar", ["-xzf", archive, "-C", stageDir, "--strip-components=1"]);
   compiledCount = stageWeixinRuntime(sourceDir, stageDir);
@@ -66,20 +72,45 @@ before(() => {
     "account-id":
       "export const normalizeAccountId = (id) => id.trim().replace(/@im[.]bot$/i, '-im-bot').toLowerCase();",
     "temp-path": `export const resolvePreferredOpenClawTmpDir = () => ${JSON.stringify(path.join(tempDir, "logs"))};`,
-    "file-lock": "export const withFileLock = async (_path, _options, fn) => await fn();",
+    "channel-ingress-runtime": `
+      export async function resolveChannelMessageIngress(params) {
+        const entries = await params.readStoreAllowFrom();
+        const allowed = entries.includes(params.subject.stableId);
+        return {senderAccess: {allowed}, commandAccess: {authorized: allowed}};
+      }
+    `,
     "command-auth-native": `
       export const shouldComputeCommandAuthorized = (body) => body.startsWith("/");
       export const resolveCommandAuthorizedFromAuthorizers = ({useAccessGroups, authorizers}) =>
         !useAccessGroups || authorizers.some((entry) => entry.configured && entry.allowed);
     `,
+    "file-lock": "export const withFileLock = async (_path, _options, run) => run();",
+    "plugin-runtime": `export const getGlobalHookRunner = () => undefined; export const getPluginRuntimeGatewayRequestScope = () => ({client:{connect:{scopes:["operator.admin"]}},hasCurrentClientAuthority:()=>true});`,
+    "cli-state-owner": `
+      let request;
+      export const setRequestOwner = (value) => {request=value;};
+      export async function runWithLocalStateOwner(params) {
+        params.assertTargetCurrent?.();
+        if (typeof params.onForeignOwner === 'function') return params.onForeignOwner({requestOwner:request});
+        return request(params.method, {...params.params, expectedOwnerId:'fixture-owner'});
+      }
+    `,
     "config-mutation": `
+      import {createHash} from 'node:crypto';
       export let config = {};
+      let runtimeView;
+      const configHash = () => createHash('sha256').update(JSON.stringify(config)).digest('hex');
+      export async function readConfigFileSnapshotForWrite() {
+        return {snapshot: {valid: true, hash:configHash(), config: structuredClone(runtimeView ?? config), sourceConfig: structuredClone(config)}};
+      }
       export let failure;
-      export const reset = (value, error) => { config = value; failure = error; };
-      export async function mutateConfigFile({mutate}) {
+      export const reset = (value, error, runtimeValue) => { config = value; failure = error; runtimeView = runtimeValue; };
+      export async function mutateConfigFile({mutate,baseHash}) {
         if (failure) throw failure;
+        const previousHash = configHash();
+        if(baseHash !== undefined && baseHash !== previousHash) throw new Error('configuration changed');
         const draft = structuredClone(config);
-        await mutate(draft, {attempt: 1});
+        await mutate(draft, {attempt: 1,previousHash});
         config = draft;
       }
     `,
@@ -93,6 +124,9 @@ before(() => {
     path.join(sdkDir, "package.json"),
     JSON.stringify({ name: "openclaw", type: "module", exports }),
   );
+  nativeRuntime = await createNativeRuntimeMock(stageDir);
+  const native = await stagedImport("dist/src/auth/native-state.js");
+  native.bindWeixinNativeState(native.createWeixinNativeState(nativeRuntime));
 });
 
 after(() => {
@@ -103,6 +137,52 @@ after(() => {
 
 function stagedImport(relative) {
   return import(pathToFileURL(path.join(stageDir, relative)).href);
+}
+
+async function createNativeRuntimeMock(root) {
+  const config = await import(
+    pathToFileURL(path.join(root, "node_modules/openclaw/config-mutation.js")).href
+  );
+  const grants = new Map();
+  const requests = new Map();
+  const runtime = {
+    version: "2026.11.13",
+    config: { current: () => config.config, mutateConfigFile: config.mutateConfigFile },
+    channel: {
+      pairing: {
+        readAllowFromStore: async ({ accountId }) => [...(grants.get(accountId) ?? [])],
+        removeAllowFromStoreEntry: async ({ accountId, entry }) => {
+          const values = (grants.get(accountId) ?? []).filter((value) => value !== entry);
+          grants.set(accountId, values);
+          return { changed: true, allowFrom: values };
+        },
+        upsertPairingRequest: async ({ accountId, id }) => {
+          const code = `${accountId}:${id}`;
+          requests.set(code, { accountId, id });
+          return { code, created: true };
+        },
+      },
+    },
+    gateway: {
+      isAvailable: async () => true,
+      async request(method, params) {
+        if (method === "channels.start") return { started: true };
+        assert.equal(method, "channels.pairing.approve");
+        const entry = requests.get(params.code);
+        assert.equal(entry.accountId, params.accountId);
+        grants.set(
+          entry.accountId,
+          [...new Set([...(grants.get(entry.accountId) ?? []), entry.id])].sort(),
+        );
+        return { id: entry.id };
+      },
+    },
+  };
+  const owner = await import(
+    pathToFileURL(path.join(root, "node_modules/openclaw/cli-state-owner.js")).href
+  );
+  owner.setRequestOwner(runtime.gateway.request);
+  return runtime;
 }
 
 test("hook runtimes are not imported during registration and load only for outbound work", async () => {
@@ -122,7 +202,7 @@ test("hook runtimes are not imported during registration and load only for outbo
 
 test("native logout clears all account artifacts and the index without touching another channel", async () => {
   const accounts = await stagedImport("dist/src/auth/accounts.js");
-  accounts.replaceWeixinAccount({
+  await accounts.replaceWeixinAccount({
     accountId: "owner",
     token: "fake-token",
     userId: "owner@im.wechat",
@@ -132,16 +212,17 @@ test("native logout clears all account artifacts and the index without touching 
   fs.writeFileSync(path.join(accountDir, "owner.sync.json"), "sync");
   fs.writeFileSync(path.join(accountDir, "owner.context-tokens.json"), "context");
   const other = path.join(stateDir, "credentials/another-channel.json");
+  fs.mkdirSync(path.dirname(other), { recursive: true });
   fs.writeFileSync(other, "untouched");
   const cleared = [];
   assert.deepEqual(
-    accounts.disconnectWeixinAccount("owner", (accountId) => cleared.push(accountId)),
+    await accounts.disconnectWeixinAccount("owner", (accountId) => cleared.push(accountId)),
     {
       cleared: true,
       loggedOut: true,
     },
   );
-  assert.deepEqual(accounts.listIndexedWeixinAccountIds(), []);
+  assert.deepEqual(accounts.listConfiguredWeixinAccountIds(), []);
   assert.equal(fs.existsSync(path.join(accountDir, "owner.json")), false);
   assert.equal(fs.existsSync(path.join(accountDir, "owner.sync.json")), false);
   assert.equal(fs.existsSync(path.join(accountDir, "owner.context-tokens.json")), false);
@@ -151,12 +232,12 @@ test("native logout clears all account artifacts and the index without touching 
   );
   assert.deepEqual(cleared, ["owner"]);
   assert.equal(fs.readFileSync(other, "utf8"), "untouched");
-  assert.throws(() => accounts.disconnectWeixinAccount("../outside"), /safe WeChat account ID/);
+  await assert.rejects(() => accounts.disconnectWeixinAccount("../outside"), /WeChat account ID/);
 });
 
 test("logout restores the token and index if artifact cleanup fails", async (context) => {
   const accounts = await stagedImport("dist/src/auth/accounts.js");
-  accounts.replaceWeixinAccount({
+  await accounts.replaceWeixinAccount({
     accountId: "owner",
     token: "fake-token",
     userId: "owner@im.wechat",
@@ -169,9 +250,9 @@ test("logout restores the token and index if artifact cleanup fails", async (con
     return unlink(target);
   });
   try {
-    assert.throws(() => accounts.disconnectWeixinAccount("owner"), /Cleanup denied/);
+    await assert.rejects(() => accounts.disconnectWeixinAccount("owner"), /Cleanup denied/);
     assert.equal(accounts.loadWeixinAccount("owner").token, "fake-token");
-    assert.deepEqual(accounts.listIndexedWeixinAccountIds(), ["owner"]);
+    assert.deepEqual(accounts.listConfiguredWeixinAccountIds(), ["owner"]);
   } finally {
     mock.mock.restore();
   }
@@ -379,10 +460,10 @@ test("desktop QR polling never blocks on terminal-only numeric verification", as
   assert.equal(result.pending, undefined);
 });
 
-test("staged source and JavaScript use only the retained 10.2 SDK subpaths", () => {
+test("staged source and JavaScript use only the retained 11.13 SDK subpaths", () => {
   const runtimeFiles = fs
     .readdirSync(path.join(stageDir, "dist"), { recursive: true })
-    .filter((file) => file.endsWith(".js"));
+    .filter((file) => /\.(?:js|mjs)$/.test(file));
   assert.equal(runtimeFiles.length, compiledCount);
   const used = new Set();
   for (const relative of runtimeFiles) {
@@ -404,13 +485,13 @@ test("staged source and JavaScript use only the retained 10.2 SDK subpaths", () 
     "command-auth-native",
     "config-mutation",
     "temp-path",
-    "file-lock",
+    "channel-ingress-runtime",
     "channel-outbound",
   ]) {
     assert.ok(used.has(required), `Missing migrated SDK import ${required}`);
   }
   const pkg = JSON.parse(fs.readFileSync(path.join(stageDir, "package.json"), "utf8"));
-  assert.equal(pkg.peerDependencies.openclaw, ">=2026.10.2");
+  assert.equal(pkg.peerDependencies.openclaw, ">=2026.11.13");
   assert.equal(pkg.microclaw.sdkCompatibility, "2026.11.13");
   assert.equal(pkg.engines.node, ">=24.16.0 <25 || >=26.1.0");
 });
@@ -443,6 +524,62 @@ test("emitted authorization preserves pairing and fails closed without an allowl
       commandAuthorized: true,
     },
   );
+});
+
+test("2.4.10 ingress requires an explicit allowlist even for a linked account", async () => {
+  const { resolveWeixinInboundAuthorization } = await stagedImport(
+    "dist/src/messaging/authorization.js",
+  );
+  const authorize = (senderId, allowFrom, rawBody = "hello") =>
+    resolveWeixinInboundAuthorization({
+      accountId: "owner",
+      senderId,
+      rawBody,
+      config: { commands: { useAccessGroups: false } },
+      commands: { shouldComputeCommandAuthorized: (body) => body.startsWith("/") },
+      allowFrom,
+    });
+  assert.deepEqual(await authorize("owner", ["owner"]), {
+    senderAllowed: true,
+    commandAuthorized: undefined,
+  });
+  assert.deepEqual(await authorize("owner", []), {
+    senderAllowed: false,
+    commandAuthorized: undefined,
+  });
+  assert.deepEqual(await authorize("stranger", ["owner"], "/status"), {
+    senderAllowed: false,
+    commandAuthorized: false,
+  });
+});
+
+test("the native backup inventory includes the new quote-cache database", () => {
+  const manifest = JSON.parse(fs.readFileSync(path.join(stageDir, "openclaw.plugin.json"), "utf8"));
+  assert.ok(
+    manifest.backupResources.some(
+      (resource) =>
+        resource.scope === "state" &&
+        resource.relativePath === "openclaw-weixin/ref-messages.sqlite" &&
+        resource.disposition === "include",
+    ),
+  );
+});
+
+test("quote uint64 ids stay lossless while MXC retains the original wire metadata", async () => {
+  const { parseWeixinUpdatesJson, providerMetadataShape } = await stagedImport(
+    "dist/src/api/provider-metadata.js",
+  );
+  const response = parseWeixinUpdatesJson(
+    '{"msgs":[{"message_id":18446744073709551615,"seq":9007199254740993,"item_list":[{"msg_id":18446744073709551614,"ref_msg":{"svr_id":9007199254740995}}]}]}',
+  );
+  const message = response.msgs[0];
+  assert.equal(message.message_id, "18446744073709551615");
+  assert.equal(message.seq, "9007199254740993");
+  assert.equal(message.item_list[0].msg_id, "18446744073709551614");
+  assert.equal(message.item_list[0].ref_msg.svr_id, "9007199254740995");
+  assert.equal(providerMetadataShape(message).metadataProvenance, "wire");
+  assert.equal(providerMetadataShape(message).messageId.type, "number");
+  assert.equal(providerMetadataShape(message).messageId.safeInteger, false);
 });
 
 test("emitted dispatch aborts when the authenticated account generation changes", () => {
@@ -485,29 +622,34 @@ test("emitted dispatch aborts when the authenticated account generation changes"
   );
 });
 
-test("emitted login reload atomically updates only the Weixin timestamp", async () => {
+test("native account configuration preserves unrelated settings", async () => {
   const sdk = await stagedImport("node_modules/openclaw/config-mutation.js");
-  const { triggerWeixinChannelReload } = await stagedImport("dist/src/auth/accounts.js");
-  const original = {
-    gateway: { port: 18789 },
-    channels: {
-      telegram: { enabled: false },
-      "openclaw-weixin": { enabled: true, accounts: { owner: { name: "Owner" } } },
-    },
-  };
-  sdk.reset(original);
-  assert.equal(await triggerWeixinChannelReload(), true);
-  assert.notEqual(sdk.config, original);
-  const stamp = sdk.config.channels["openclaw-weixin"].channelConfigUpdatedAt;
-  assert.ok(Number.isFinite(Date.parse(stamp)));
-  const expected = structuredClone(original);
-  expected.channels["openclaw-weixin"].channelConfigUpdatedAt = stamp;
-  assert.deepEqual(sdk.config, expected);
-  assert.equal(original.channels["openclaw-weixin"].channelConfigUpdatedAt, undefined);
+  const { createWeixinNativeState } = await stagedImport("dist/src/auth/native-state.js");
+  sdk.reset({ gateway: { port: 18789 }, channels: { telegram: { enabled: false } } });
+  const native = createWeixinNativeState(nativeRuntime);
+  await native.replaceAccounts({}, { owner: {} });
+  assert.equal(sdk.config.gateway.port, 18789);
+  assert.deepEqual(sdk.config.channels.telegram, { enabled: false });
+  assert.deepEqual(sdk.config.channels["openclaw-weixin"].accounts, { owner: {} });
+  assert.ok(
+    Number.isFinite(Date.parse(sdk.config.channels["openclaw-weixin"].channelConfigUpdatedAt)),
+  );
+  await assert.rejects(() => native.replaceAccounts({}, {}), /configuration changed/);
+});
 
+test("account writes compare source configuration without persisting runtime defaults", async () => {
+  const sdk = await stagedImport("node_modules/openclaw/config-mutation.js");
+  const { createWeixinNativeState } = await stagedImport("dist/src/auth/native-state.js");
+  const source = { channels: { "openclaw-weixin": { accounts: { owner: {} } } } };
+  const runtime = {
+    channels: { "openclaw-weixin": { accounts: { owner: { baseUrl: "https://example.test" } } } },
+  };
+  sdk.reset(source, undefined, runtime);
+  const native = createWeixinNativeState(nativeRuntime);
+  assert.deepEqual(await native.snapshotAccounts(), { owner: {} });
+  await native.replaceAccounts(await native.snapshotAccounts(), { owner: {} });
+  assert.deepEqual(sdk.config.channels["openclaw-weixin"].accounts, { owner: {} });
   sdk.reset({});
-  assert.equal(await triggerWeixinChannelReload(), true);
-  assert.ok(sdk.config.channels["openclaw-weixin"].channelConfigUpdatedAt);
 });
 
 test("emitted CLI login reports structured activation outcomes", () => {
@@ -517,21 +659,19 @@ test("emitted CLI login reports structured activation outcomes", () => {
   assert.match(channel, /reload-requested/);
   assert.match(channel, /already-active/);
   assert.match(channel, /reload-failed/);
-  assert.match(channel, /await triggerWeixinChannelReload\(\)/);
+  assert.match(channel, /await replaceWeixinAccount\(/);
 });
 
-test("failed config mutation preserves configuration and logs the failure", async () => {
+test("failed native config mutation preserves configuration", async () => {
   const sdk = await stagedImport("node_modules/openclaw/config-mutation.js");
-  const { triggerWeixinChannelReload } = await stagedImport("dist/src/auth/accounts.js");
+  const { createWeixinNativeState } = await stagedImport("dist/src/auth/native-state.js");
   const original = { gateway: { port: 18789 } };
   sdk.reset(original, new Error("write denied"));
-  assert.equal(await triggerWeixinChannelReload(), false);
+  await assert.rejects(
+    () => createWeixinNativeState(nativeRuntime).replaceAccounts({}, { owner: {} }),
+    /write denied/,
+  );
   assert.equal(sdk.config, original);
-  const logs = fs
-    .readdirSync(path.join(tempDir, "logs"))
-    .map((file) => fs.readFileSync(path.join(tempDir, "logs", file), "utf8"))
-    .join("\n");
-  assert.match(logs, /triggerWeixinChannelReload: failed to update config: Error: write denied/);
   sdk.reset({});
 });
 
@@ -546,7 +686,7 @@ test("prepared package resource is provenance-pinned and excludes a nested OpenC
   const destination = path.join(tempDir, "packaged-resource");
   const manifest = prepareWeixinPluginResource({ source: sourceDir, destination });
   assert.equal(manifest.contract, WEIXIN_RUNTIME_MANIFEST_CONTRACT);
-  assert.equal(manifest.packageVersion, "2.4.6");
+  assert.equal(manifest.packageVersion, "2.4.10");
   assert.equal(manifest.sdkCompatibility, "2026.11.13");
   assert.ok(manifest.files.length > 0);
   for (const relative of ["src/monitor/monitor.ts", "dist/src/monitor/monitor.js"]) {
@@ -562,6 +702,10 @@ test("prepared package resource is provenance-pinned and excludes a nested OpenC
     );
   }
   assert.ok(manifest.requiredOpenClawExports.includes("./plugin-sdk/command-auth-native"));
+  assert.ok(manifest.requiredOpenClawExports.includes("./plugin-sdk/process-runtime"));
+  assert.ok(
+    manifest.files.some((file) => file.path === "dist/src/auth/native-pairing-owner-worker.mjs"),
+  );
   assert.ok(!manifest.requiredOpenClawExports.includes("./plugin-sdk/infra-runtime"));
   assert.equal(fs.existsSync(path.join(destination, "node_modules", "openclaw")), false);
   assert.equal(
@@ -654,15 +798,28 @@ test("the packaged plugin registers admin-only login lifecycle RPCs without star
     });
   });
   const entry = await import(pathToFileURL(path.join(destination, "dist/index.js")).href);
+  const { weixinNativeQrLogin: qr } = await import(
+    pathToFileURL(path.join(destination, "dist/src/channel.js")).href
+  );
   let plugin;
   let cancel;
   entry.default.register({
-    runtime: { version: "2026.11.13" },
+    runtime: await createNativeRuntimeMock(destination),
     registerChannel: (registration) => {
       plugin = registration.plugin;
     },
     registerGatewayMethod: (method, handler, options) => {
-      assert.ok(["weixin.login.cancel", "weixin.login.resume"].includes(method));
+      assert.ok(
+        [
+          "weixin.login.start",
+          "weixin.login.wait",
+          "weixin.login.cancel",
+          "weixin.login.resume",
+          "weixin.account.replace",
+          "weixin.account.disconnect",
+          "weixin.account.recover",
+        ].includes(method),
+      );
       assert.equal(options.scope, "operator.admin");
       if (method === "weixin.login.cancel") cancel = handler;
     },
@@ -672,8 +829,8 @@ test("the packaged plugin registers admin-only login lifecycle RPCs without star
   cancel({ params: {}, respond: (...args) => invalid.push(args) });
   assert.equal(invalid[0][0], false);
   assert.equal(invalid[0][2].code, "INVALID_REQUEST");
-  const start = await plugin.gateway.loginWithQrStart({});
-  const waiting = plugin.gateway.loginWithQrWait({ sessionKey: start.sessionKey });
+  const start = await qr.loginWithQrStart({});
+  const waiting = qr.loginWithQrWait({ sessionKey: start.sessionKey });
   const responses = [];
   cancel({ params: { sessionKey: start.sessionKey }, respond: (...args) => responses.push(args) });
   assert.deepEqual(responses[0], [true, { cancelled: true }]);
@@ -683,7 +840,7 @@ test("the packaged plugin registers admin-only login lifecycle RPCs without star
   assert.equal(fetches, 2);
 });
 
-test("packaged QR completion reports the committed canonical account and resumes without config reload", async (context) => {
+test("packaged QR completion reports the committed canonical account and resumes after native registration", async (context) => {
   const destination = path.join(tempDir, "canonical-login-resource");
   prepareWeixinPluginResource({ source: sourceDir, destination });
   fs.cpSync(
@@ -709,31 +866,51 @@ test("packaged QR completion reports the committed canonical account and resumes
       ),
   );
   const entry = await import(pathToFileURL(path.join(destination, "dist/index.js")).href);
+  const { weixinNativeQrLogin: qr } = await import(
+    pathToFileURL(path.join(destination, "dist/src/channel.js")).href
+  );
   const accounts = await import(
     pathToFileURL(path.join(destination, "dist/src/auth/accounts.js")).href
   );
   const config = await import(
     pathToFileURL(path.join(destination, "node_modules/openclaw/config-mutation.js")).href
   );
-  config.reset({ unchanged: true }, new Error("Login must not reload configuration"));
+  config.reset({ unchanged: true });
   let plugin;
   let resume;
+  const methods = new Map();
   entry.default.register({
-    runtime: { version: "2026.11.13" },
+    runtime: await createNativeRuntimeMock(destination),
     registerChannel: (registration) => {
       plugin = registration.plugin;
     },
     registerGatewayMethod: (method, handler, options) => {
       assert.equal(options.scope, "operator.admin");
+      methods.set(method, handler);
       if (method === "weixin.login.resume") resume = handler;
     },
   });
-  const start = await plugin.gateway.loginWithQrStart({});
-  const result = await plugin.gateway.loginWithQrWait({ sessionKey: start.sessionKey });
+  const registry = {};
+  const loginContext = {
+    getRuntimeConfig: () => config.config,
+    getGatewayMethodRegistry: () => registry,
+    isConfigReloadSettled: () => true,
+  };
+  const loginRequest = (params) => ({
+    params,
+    context: loginContext,
+    hasCurrentClientAuthority: () => true,
+    respond: () => assert.fail("Native QR login unexpectedly rejected its request"),
+  });
+  const start = await methods.get("weixin.login.start")(loginRequest({}));
+  const result = await methods.get("weixin.login.wait")(
+    loginRequest({ sessionKey: start.sessionKey }),
+  );
   assert.equal(result.connected, true);
   assert.equal(result.accountId, "canonicalbot-im-bot");
-  assert.deepEqual(accounts.listIndexedWeixinAccountIds(), [result.accountId]);
-  assert.deepEqual(config.config, { unchanged: true });
+  assert.deepEqual(accounts.listConfiguredWeixinAccountIds(), [result.accountId]);
+  assert.equal(config.config.unchanged, true);
+  assert.ok(Object.hasOwn(config.config.channels["openclaw-weixin"].accounts, result.accountId));
   assert.equal("botToken" in result, false);
 
   const calls = [];
@@ -766,7 +943,7 @@ test("packaged QR completion reports the committed canonical account and resumes
   });
   await resume({ context: gatewayContext, respond: (...args) => replies.push(args) });
   assert.deepEqual(replies, [[true, { resumed: true }]]);
-  accounts.disconnectWeixinAccount(result.accountId);
+  await accounts.disconnectWeixinAccount(result.accountId);
 
   replies.length = 0;
   await resume({
@@ -778,9 +955,21 @@ test("packaged QR completion reports the committed canonical account and resumes
     respond: (...args) => replies.push(args),
   });
   assert.deepEqual(replies, [[true, { resumed: true }]]);
+
+  const staleStart = await qr.loginWithQrStart({ force: true });
+  await config.mutateConfigFile({
+    mutate: (draft) => {
+      draft.changedDuringLogin = true;
+    },
+  });
+  await assert.rejects(
+    () => qr.loginWithQrWait({ sessionKey: staleStart.sessionKey }),
+    /Configuration changed/,
+  );
+  assert.deepEqual(accounts.listConfiguredWeixinAccountIds(), []);
 });
 
-test("the packaged channel can disconnect and create a fresh QR without a config reload", async (context) => {
+test("the packaged channel can disconnect and create a fresh QR with native registration", async (context) => {
   const destination = path.join(tempDir, "disconnect-login-resource");
   prepareWeixinPluginResource({ source: sourceDir, destination });
   fs.cpSync(
@@ -806,22 +995,25 @@ test("the packaged channel can disconnect and create a fresh QR without a config
       ),
   );
   const entry = await import(pathToFileURL(path.join(destination, "dist/index.js")).href);
+  const { weixinNativeQrLogin: qr } = await import(
+    pathToFileURL(path.join(destination, "dist/src/channel.js")).href
+  );
   const accounts = await import(
     pathToFileURL(path.join(destination, "dist/src/auth/accounts.js")).href
   );
   const config = await import(
     pathToFileURL(path.join(destination, "node_modules/openclaw/config-mutation.js")).href
   );
-  config.reset({ unchanged: true }, new Error("Account changes must not reload configuration"));
+  config.reset({ unchanged: true });
   let plugin;
   entry.default.register({
-    runtime: { version: "2026.11.13" },
+    runtime: await createNativeRuntimeMock(destination),
     registerChannel: (registration) => {
       plugin = registration.plugin;
     },
     registerGatewayMethod: () => undefined,
   });
-  accounts.replaceWeixinAccount({
+  await accounts.replaceWeixinAccount({
     accountId: "old-bot",
     token: "fixture-old-token",
     userId: "old-owner@im.wechat",
@@ -830,14 +1022,15 @@ test("the packaged channel can disconnect and create a fresh QR without a config
     cleared: true,
     loggedOut: true,
   });
-  assert.deepEqual(accounts.listIndexedWeixinAccountIds(), []);
+  assert.deepEqual(accounts.listConfiguredWeixinAccountIds(), []);
 
-  const start = await plugin.gateway.loginWithQrStart({ force: false });
+  const start = await qr.loginWithQrStart({ force: false });
   assert.equal(start.qrDataUrl, "https://example.test/fresh-qr");
   assert.ok(start.sessionKey);
-  const result = await plugin.gateway.loginWithQrWait({ sessionKey: start.sessionKey });
+  const result = await qr.loginWithQrWait({ sessionKey: start.sessionKey });
   assert.equal(result.connected, true);
   assert.equal(result.accountId, "newbot-im-bot");
-  assert.deepEqual(accounts.listIndexedWeixinAccountIds(), [result.accountId]);
-  assert.deepEqual(config.config, { unchanged: true });
+  assert.deepEqual(accounts.listConfiguredWeixinAccountIds(), [result.accountId]);
+  assert.equal(config.config.unchanged, true);
+  assert.ok(Object.hasOwn(config.config.channels["openclaw-weixin"].accounts, result.accountId));
 });

@@ -11,8 +11,10 @@ import json
 import os
 import re
 import shutil
+import stat
 import tarfile
 import uuid
+from contextlib import contextmanager
 from datetime import UTC, datetime
 from pathlib import Path
 
@@ -49,14 +51,77 @@ def plain_path(path: Path) -> Path:
     return absolute
 
 
+@contextmanager
+def writable_recovery_file(path: Path):
+    """Temporarily clear only a regular file's Windows read-only attribute."""
+    path = plain_path(path)
+    original_mode = None
+    if os.name == "nt":
+        try:
+            metadata = path.lstat()
+        except FileNotFoundError:
+            pass
+        else:
+            if (
+                stat.S_ISREG(metadata.st_mode)
+                and metadata.st_file_attributes & stat.FILE_ATTRIBUTE_READONLY
+            ):
+                original_mode = metadata.st_mode
+                path.chmod(original_mode | stat.S_IWRITE)
+    try:
+        yield original_mode is not None
+    finally:
+        # On replacement this restores the attribute on the restored file;
+        # on failure it restores the original target. Deletion leaves no file.
+        if original_mode is not None and path.exists():
+            if not stat.S_ISREG(plain_path(path).lstat().st_mode):
+                raise ValueError(f"Recovery target is no longer a regular file: {path}")
+            path.chmod(original_mode)
+
+
+def unlink_recovery_file(path: Path) -> None:
+    with writable_recovery_file(path):
+        path.unlink(missing_ok=True)
+
+
+def retry_readonly_removal(function, filename, error):
+    if not isinstance(error, PermissionError):
+        raise error
+    with writable_recovery_file(Path(filename)) as changed:
+        if not changed:
+            raise error
+        function(filename)
+
+
+def unchanged_regular_file(path: Path, entry: dict) -> bool:
+    """Skip identical ordinary files, never SQLite main files with live sidecars."""
+    plain_path(path)
+    try:
+        before = path.stat()
+    except FileNotFoundError:
+        return False
+    if not stat.S_ISREG(before.st_mode) or before.st_size != entry["size"]:
+        return False
+    with path.open("rb") as stream:
+        if stream.read(16) == b"SQLite format 3\x00":
+            return False
+        stream.seek(0)
+        digest = hashlib.file_digest(stream, "sha256").hexdigest()
+    after = plain_path(path).stat()
+    fields = ("st_dev", "st_ino", "st_size", "st_mtime_ns", "st_ctime_ns")
+    if any(getattr(before, field) != getattr(after, field) for field in fields):
+        raise ValueError(f"Recovery target changed while checking its contents: {path}")
+    return digest == entry["sha256"]
+
+
 def remove_owned_path(path: Path) -> None:
     """Never traverse a redirected transaction path."""
     plain_path(path)
     if path.is_dir():
         # Windows shutil.rmtree unlinks directory junctions without following them.
-        shutil.rmtree(path)
+        shutil.rmtree(path, onexc=retry_readonly_removal)
     else:
-        path.unlink(missing_ok=True)
+        unlink_recovery_file(path)
 
 
 def unlink_owned_leaf(path: Path) -> None:
@@ -135,6 +200,9 @@ class BundledUpgrade:
         if kind == "runtime" and name == "openclaw":
             live = self.runtime
             previous = self.runtime.with_name("openclaw.previous")
+        elif kind == "plugin" and name == "openclaw-weixin":
+            live = self.state / "extensions" / name
+            previous = self.backup_dir / "plugins" / name
         elif kind == "plugin-peer" and name in {"openclaw-weixin", "llama-cpp"}:
             live = self.state / "extensions" / name / "node_modules" / "openclaw"
             previous = self.backup_dir / "plugin-peers" / name
@@ -367,15 +435,22 @@ class BundledUpgrade:
                 continue
             capture(source)
             if str(source) not in entries:
-                source.unlink()
+                unlink_recovery_file(source)
         with tarfile.open(self.archive, "r:gz") as bundle:
             for source, entry in entries.items():
                 target = plain_path(Path(source))
                 target.parent.mkdir(parents=True, exist_ok=True)
-                temporary = target.with_name(f".{target.name}.{self.data['id']}.restore")
+                temporary = plain_path(
+                    target.with_name(f".{target.name}.{self.data['id']}.restore")
+                )
+                # A previous interrupted restore may have left this transaction's
+                # staging file. Its contents can be rebuilt from the verified archive.
+                unlink_recovery_file(temporary)
+                if unchanged_regular_file(target, entry):
+                    continue
                 with (
                     bundle.extractfile(entry["archivePath"]) as incoming,
-                    temporary.open("wb") as outgoing,
+                    temporary.open("xb") as outgoing,
                 ):
                     shutil.copyfileobj(incoming, outgoing)
                     outgoing.flush()
@@ -387,8 +462,9 @@ class BundledUpgrade:
                         companion = plain_path(Path(source + suffix))
                         if companion.exists():
                             capture(companion)
-                            companion.unlink()
-                _durable_replace(temporary, target)
+                            unlink_recovery_file(companion)
+                with writable_recovery_file(target):
+                    _durable_replace(temporary, target)
         for directory in manifest.get("directories", []):
             candidate = plain_path(Path(directory))
             if not any(candidate.is_relative_to(root) for root in roots):

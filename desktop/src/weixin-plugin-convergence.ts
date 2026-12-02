@@ -6,7 +6,7 @@ const RUNTIME_MANIFEST = "microclaw-runtime.json";
 const RUNTIME_MANIFEST_CONTRACT = "microclaw.weixin-runtime.v1";
 const WEIXIN_EXTENSION_DIRECTORY = "openclaw-weixin";
 const WEIXIN_PACKAGE_NAME = "@tencent-weixin/openclaw-weixin";
-const WEIXIN_PACKAGE_VERSION = "2.4.6";
+const WEIXIN_PACKAGE_VERSION = "2.4.10";
 const OPENCLAW_SDK_VERSION = "2026.11.13";
 
 interface RuntimeManifestFile {
@@ -218,12 +218,13 @@ function validatePackageIdentity(root: string, manifest: RuntimeManifest): void 
     name?: unknown;
     version?: unknown;
     openclaw?: { runtimeExtensions?: unknown };
-    microclaw?: { sdkCompatibility?: unknown };
+    microclaw?: { sdkCompatibility?: unknown; nativeAccountStorageVersion?: unknown };
   };
   if (
     packageJson.name !== manifest.packageName ||
     packageJson.version !== manifest.packageVersion ||
     packageJson.microclaw?.sdkCompatibility !== manifest.sdkCompatibility ||
+    packageJson.microclaw?.nativeAccountStorageVersion !== 1 ||
     !Array.isArray(packageJson.openclaw?.runtimeExtensions) ||
     !packageJson.openclaw.runtimeExtensions.includes("./dist/index.js") ||
     !fs.existsSync(path.join(root, "dist", "index.js"))

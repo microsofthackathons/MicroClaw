@@ -2329,6 +2329,15 @@ class WindowsSetup:
             transaction.ready()
             # The helper and later configuration/asset steps can write user state.
             transaction.touch_data()
+            if source and (transaction.state / "openclaw.json").exists():
+                outcome = self._run_weixin_native_migration(
+                    transaction, source, node, env, "prepare"
+                )
+                transaction.save(
+                    "installing",
+                    weixinNativeMigration=True,
+                    weixinDoctorRequired=outcome.get("requiresDoctor") is True,
+                )
             self._invalidate_committed_install_manifest()
             return True
         except Exception as error:
@@ -2348,7 +2357,8 @@ class WindowsSetup:
             transaction.save("validating", validated=False)
             # Cross-version legacy keys must be migrated before the target's
             # strict config validator can accept them. A recovery point already
-            # exists in this transaction; new/same-version installs skip Doctor.
+            # exists in this transaction. Same-version repairs also need Doctor
+            # when legacy WeChat authorizations still await native migration.
             command = self._find_openclaw_cmd()
             env = self._get_env()
             env.update(self._load_openclaw_state_env(transaction.state))
@@ -2365,8 +2375,25 @@ class WindowsSetup:
             if (
                 transaction.data["sourceVersion"]
                 and transaction.data["sourceVersion"] != OPENCLAW_TARGET_VERSION
-            ):
+            ) or transaction.data.get("weixinDoctorRequired"):
                 self._validate_bundled_migration(transaction, installed, env)
+            if not self._weixin_payload_matches(
+                DEFAULT_DESKTOP_DIR / "resources" / "openclaw-weixin",
+                transaction.state / "extensions" / "openclaw-weixin",
+            ):
+                raise ValueError(
+                    "The prepared native-state WeChat payload changed during migration"
+                )
+            if transaction.data.get("weixinNativeMigration"):
+                verified = self._run_weixin_native_migration(
+                    transaction,
+                    installed,
+                    str(DEFAULT_DESKTOP_DIR / "resources" / "node.exe"),
+                    env,
+                    "verify",
+                )
+                if verified.get("verified") is not True:
+                    raise ValueError("The native WeChat migration was not verified")
             checked = self._run(
                 command + ["config", "validate"],
                 env=env,
@@ -2386,6 +2413,30 @@ class WindowsSetup:
         except Exception as error:
             self.log.error(f"Bundled upgrade validation failed: {error}")
             return False
+
+    def _run_weixin_native_migration(self, transaction, installation, node, environment, mode):
+        outcome = self._run_package_upgrade_phase(
+            "Preparing native WeChat account registration"
+            if mode == "prepare"
+            else "Verifying native WeChat authorizations",
+            [
+                node,
+                str(Path(__file__).parent / "assets" / "weixin-native-migration.mjs"),
+                mode,
+                "--package",
+                str(installation.package_dir),
+                "--state",
+                str(transaction.state),
+                "--receipt",
+                str(transaction.backup_dir / "weixin-native-migration.json"),
+            ],
+            transaction.prefix,
+            environment,
+            json_output=True,
+        )
+        if outcome.get("contract") != "microclaw.weixin-native-migration.v1":
+            raise ValueError("Unexpected native WeChat migration result")
+        return outcome
 
     def _validate_bundled_migration(self, transaction, installed, environment):
         migration_env = {
@@ -2667,6 +2718,13 @@ class WindowsSetup:
                 timeout=900,
             )
             if result.returncode != 0:
+                # Preserve the complete diagnostic/cause chain in the installer
+                # log before keeping only a short tail in the propagated error.
+                self.log.error(f"{label}: process exited with code {result.returncode}")
+                if result.stderr and result.stderr.strip():
+                    self.log.error(result.stderr.strip())
+                elif result.stdout and result.stdout.strip():
+                    self.log.error(result.stdout.strip())
                 raise RuntimeError(f"{label}: {(result.stderr or result.stdout or '')[-3000:]}")
             if result.stderr and result.stderr.strip():
                 self.log.info(result.stderr.strip())
@@ -4493,6 +4551,25 @@ class WindowsSetup:
             self.log, context=install_timing.context() if install_timing else None
         )
         try:
+            prepare_weixin = self.use_bundled_runtime
+            if prepare_weixin:
+                bundled_weixin = resources / "openclaw-weixin"
+                metadata = json.loads((bundled_weixin / "package.json").read_text(encoding="utf-8"))
+                if (
+                    not isinstance(metadata, dict)
+                    or metadata.get("microclaw", {}).get("nativeAccountStorageVersion") != 1
+                    or not (bundled_weixin / "microclaw-runtime.json").is_file()
+                    or self._bundled_upgrade is None
+                ):
+                    raise ValueError("The installer requires a reviewed native-state WeChat bundle")
+                current_weixin = self._bundled_upgrade.state / "extensions" / "openclaw-weixin"
+                if current_weixin.exists():
+                    current_metadata = json.loads(
+                        (current_weixin / "package.json").read_text(encoding="utf-8")
+                    )
+                    if current_metadata.get("name") != "@tencent-weixin/openclaw-weixin":
+                        raise ValueError("Managed plugin identity differs: openclaw-weixin")
+                self._bundled_upgrade.replace("plugin", "openclaw-weixin", None)
             with timing.phase("preparation-total", summary=True):
                 with timing.phase("environment-preparation"):
                     environment = self._get_env()
@@ -4503,7 +4580,8 @@ class WindowsSetup:
                 with timing.phase("helper-process", summary=True):
                     try:
                         result = self._run(
-                            [str(executable), "--prepare-installer-runtime"],
+                            [str(executable), "--prepare-installer-runtime"]
+                            + (["--prepare-installer-weixin"] if prepare_weixin else []),
                             env=environment,
                             capture_output=True,
                             text=True,
@@ -4532,6 +4610,26 @@ class WindowsSetup:
                     ]
                     if len(receipts) != 1 or not isinstance(receipts[0], dict):
                         raise ValueError("The desktop did not confirm runtime preparation")
+                    if prepare_weixin:
+                        weixin_receipts = [
+                            json.loads(line[len("MICROCLAW_INSTALLER_WEIXIN ") :])
+                            for line in result.stdout.splitlines()
+                            if line.startswith("MICROCLAW_INSTALLER_WEIXIN ")
+                        ]
+                        expected_weixin = json.loads(
+                            (bundled_weixin / "microclaw-runtime.json").read_text(encoding="utf-8")
+                        )
+                        if (
+                            len(weixin_receipts) != 1
+                            or not isinstance(weixin_receipts[0], dict)
+                            or weixin_receipts[0].get("nativeAccountStorageVersion") != 1
+                            or weixin_receipts[0].get("packageVersion") != metadata["version"]
+                            or weixin_receipts[0].get("treeSha256")
+                            != expected_weixin.get("treeSha256")
+                        ):
+                            raise ValueError(
+                                "The desktop did not confirm the native-state WeChat bundle"
+                            )
                     runtime_root = Path(receipts[0]["runtimeRoot"])
                     appdata = Path(
                         os.environ.get("APPDATA", str(Path.home() / "AppData" / "Roaming"))
@@ -4564,10 +4662,7 @@ class WindowsSetup:
             return False
         self.log.success(f"Bundled OpenClaw runtime is ready: {runtime_root}")
         if self.use_bundled_runtime:
-            for name, package_name in (
-                ("openclaw-weixin", "@tencent-weixin/openclaw-weixin"),
-                ("llama-cpp", "@openclaw/llama-cpp-provider"),
-            ):
+            for name, package_name in (("llama-cpp", "@openclaw/llama-cpp-provider"),):
                 plugin = Path.home() / ".openclaw" / "extensions" / name
                 if plugin.exists():
                     metadata = json.loads((plugin / "package.json").read_text(encoding="utf-8"))

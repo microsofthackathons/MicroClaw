@@ -44,9 +44,9 @@ function createBundle(root: string, options: { nestedCore?: boolean } = {}): str
   const bundle = path.join(root, "bundle");
   writeJson(path.join(bundle, "package.json"), {
     name: "@tencent-weixin/openclaw-weixin",
-    version: "2.4.6",
+    version: "2.4.10",
     openclaw: { runtimeExtensions: ["./dist/index.js"] },
-    microclaw: { sdkCompatibility: "2026.11.13" },
+    microclaw: { sdkCompatibility: "2026.11.13", nativeAccountStorageVersion: 1 },
   });
   fs.mkdirSync(path.join(bundle, "dist"), { recursive: true });
   fs.writeFileSync(
@@ -80,7 +80,7 @@ function createBundle(root: string, options: { nestedCore?: boolean } = {}): str
   writeJson(path.join(bundle, "microclaw-runtime.json"), {
     contract: "microclaw.weixin-runtime.v1",
     packageName: "@tencent-weixin/openclaw-weixin",
-    packageVersion: "2.4.6",
+    packageVersion: "2.4.10",
     sdkCompatibility: "2026.11.13",
     requiredOpenClawExports: ["./plugin-sdk/runtime"],
     treeSha256: createHash("sha256")
@@ -109,7 +109,7 @@ describe("Weixin plugin runtime convergence", () => {
     const installed = installedRoot(stateDir);
     writeJson(path.join(installed, "package.json"), {
       name: "@tencent-weixin/openclaw-weixin",
-      version: "2.4.6",
+      version: "2.4.10",
       openclaw: { runtimeExtensions: ["./dist/index.js"] },
     });
     fs.mkdirSync(path.join(installed, "dist"), { recursive: true });
@@ -128,7 +128,7 @@ describe("Weixin plugin runtime convergence", () => {
       hostPackageDir: host,
     });
 
-    expect(result).toMatchObject({ changed: true, packageVersion: "2.4.6" });
+    expect(result).toMatchObject({ changed: true, packageVersion: "2.4.10" });
     expect(fs.readFileSync(path.join(installed, "dist", "index.js"), "utf8")).not.toContain(
       "infra-runtime",
     );

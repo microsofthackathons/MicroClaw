@@ -8,7 +8,7 @@
 
 import { logger } from "./util/logger.js";
 
-export const SUPPORTED_HOST_MIN = "2026.10.2";
+export const SUPPORTED_HOST_MIN = "2026.11.13";
 
 export interface OpenClawVersion {
   year: number;
@@ -70,8 +70,8 @@ export function assertHostCompatibility(hostVersion: string | undefined): void {
   }
   throw new Error(
     `This version of openclaw-weixin requires OpenClaw >=${SUPPORTED_HOST_MIN}, ` +
-    `but found ${hostVersion}. ` +
-    `Please upgrade OpenClaw, or install the compatible track for older hosts:\n` +
-    `  npx @tencent-weixin/openclaw-weixin-cli install`,
+      `but found ${hostVersion}. ` +
+      `Please upgrade OpenClaw, or install the compatible track for older hosts:\n` +
+      `  npx @tencent-weixin/openclaw-weixin-cli install`,
   );
 }

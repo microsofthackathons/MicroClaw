@@ -6,7 +6,9 @@ import { normalizeAccountId } from "openclaw/plugin-sdk/account-id";
 import type { OpenClawConfig } from "openclaw/plugin-sdk/core";
 
 import { resolveStateDir } from "../storage/state-dir.js";
-import { resolveFrameworkAllowFromPath } from "./pairing.js";
+import { deleteQuoteCacheForAccount } from "../messaging/quote-store.js";
+import { getWeixinNativeState, nativeWeixinAccounts, safeWeixinAccountId } from "./native-state.js";
+import { hasWeixinAccountTransition, transitionWeixinAccount } from "./account-transition.js";
 import { logger } from "../util/logger.js";
 
 export const DEFAULT_BASE_URL = "https://ilinkai.weixin.qq.com";
@@ -40,19 +42,10 @@ function resolveWeixinStateDir(): string {
   return path.join(resolveStateDir(), "openclaw-weixin");
 }
 
-function resolveAccountIndexPath(): string {
-  return path.join(resolveWeixinStateDir(), "accounts.json");
-}
-
-/** Returns all accountIds registered via QR login. */
-export function listIndexedWeixinAccountIds(): string[] {
-  const filePath = resolveAccountIndexPath();
+/** Account registration is owned by OpenClaw's channel configuration. */
+export function listConfiguredWeixinAccountIds(): string[] {
   try {
-    if (!fs.existsSync(filePath)) return [];
-    const raw = fs.readFileSync(filePath, "utf-8");
-    const parsed = JSON.parse(raw);
-    if (!Array.isArray(parsed)) return [];
-    return parsed.filter((id): id is string => typeof id === "string" && id.trim() !== "");
+    return Object.keys(getWeixinNativeState().accounts());
   } catch {
     return [];
   }
@@ -76,6 +69,8 @@ function resolveAccountsDir(): string {
 }
 
 function resolveAccountPath(accountId: string): string {
+  if (!/^[A-Za-z0-9._@-]{1,160}$/.test(accountId) || accountId.includes(".."))
+    throw new Error("An unsafe WeChat credential path was refused");
   return path.join(resolveAccountsDir(), `${accountId}.json`);
 }
 
@@ -92,26 +87,6 @@ function atomicWriteFile(filePath: string, data: string | Buffer): void {
     } catch {
       // Already promoted or never created.
     }
-  }
-}
-
-/**
- * Legacy single-file token: `credentials/openclaw-weixin/credentials.json` (pre per-account files).
- */
-function loadLegacyToken(): string | undefined {
-  const legacyPath = path.join(
-    resolveStateDir(),
-    "credentials",
-    "openclaw-weixin",
-    "credentials.json",
-  );
-  try {
-    if (!fs.existsSync(legacyPath)) return undefined;
-    const raw = fs.readFileSync(legacyPath, "utf-8");
-    const parsed = JSON.parse(raw) as { token?: string };
-    return typeof parsed.token === "string" ? parsed.token : undefined;
-  } catch {
-    return undefined;
   }
 }
 
@@ -135,14 +110,7 @@ function loadStoredWeixinAccountFile(accountId: string): WeixinAccountData | nul
 
 /** Load account data by ID, with compatibility fallbacks. */
 export function loadWeixinAccount(accountId: string): WeixinAccountData | null {
-  const stored = loadStoredWeixinAccountFile(accountId);
-  if (stored) return stored;
-
-  // Legacy fallback: read token from old single-account credentials file.
-  const token = loadLegacyToken();
-  if (token) return { token };
-
-  return null;
+  return loadStoredWeixinAccountFile(accountId);
 }
 
 /**
@@ -186,6 +154,7 @@ export interface ReplaceWeixinAccountResult {
   accountId: string;
   userId: string;
   replacedAccounts: Array<{ accountId: string; userId?: string }>;
+  activationRequested?: boolean;
 }
 
 const accountChangeListeners = new Set<() => void>();
@@ -197,7 +166,7 @@ export function onWeixinAccountChanged(listener: () => void): () => void {
 
 export function watchWeixinAccountState(listener: () => void): () => void {
   const watchers: Array<ReturnType<typeof fs.watch>> = [];
-  for (const directory of [resolveWeixinStateDir(), resolveAccountsDir()]) {
+  for (const directory of [resolveStateDir(), resolveWeixinStateDir(), resolveAccountsDir()]) {
     try {
       fs.mkdirSync(directory, { recursive: true });
       watchers.push(
@@ -214,81 +183,24 @@ export function watchWeixinAccountState(listener: () => void): () => void {
   };
 }
 
-interface FileSnapshot {
-  path: string;
-  contents: Buffer | null;
-}
-
-function snapshotFile(filePath: string): FileSnapshot {
-  return {
-    path: filePath,
-    contents: fs.existsSync(filePath) ? fs.readFileSync(filePath) : null,
-  };
-}
-
-function restoreSnapshots(snapshots: FileSnapshot[]): void {
-  for (const snapshot of snapshots) {
-    if (snapshot.contents === null) {
-      try {
-        fs.unlinkSync(snapshot.path);
-      } catch (error) {
-        if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
-      }
-      continue;
-    }
-    atomicWriteFile(snapshot.path, snapshot.contents);
-  }
-}
-
 function accountArtifactPaths(accountId: string): string[] {
-  const dir = resolveAccountsDir();
-  return [
-    path.join(dir, `${accountId}.json`),
-    path.join(dir, `${accountId}.sync.json`),
-    path.join(dir, `${accountId}.context-tokens.json`),
-    resolveFrameworkAllowFromPath(accountId),
-  ];
+  safeWeixinAccountId(accountId);
+  const ids = [accountId, deriveRawAccountId(accountId)].filter((id): id is string => Boolean(id));
+  return ids.flatMap((id) =>
+    [".json", ".sync.json", ".context-tokens.json"].map((suffix) =>
+      path.join(resolveAccountsDir(), `${id}${suffix}`),
+    ),
+  );
 }
 
-function ensureFrameworkAllowFromContains(accountId: string, userId: string): void {
-  const filePath = resolveFrameworkAllowFromPath(accountId);
-  let allowFrom: string[] = [];
-  if (fs.existsSync(filePath)) {
-    const parsed = JSON.parse(fs.readFileSync(filePath, "utf-8")) as {
-      version?: unknown;
-      allowFrom?: unknown;
-    };
-    if (
-      parsed.version !== 1 ||
-      !Array.isArray(parsed.allowFrom) ||
-      parsed.allowFrom.some((value) => typeof value !== "string" || !value.trim())
-    ) {
-      throw new Error(`WeChat allowFrom state is invalid for account ${accountId}`);
+function notifyAccountChanged(): void {
+  for (const listener of [...accountChangeListeners]) {
+    try {
+      listener();
+    } catch (error) {
+      logger.warn(`WeChat account-change listener failed: ${String(error)}`);
     }
-    allowFrom = parsed.allowFrom.map((value) => value.trim());
   }
-  if (!allowFrom.includes(userId)) allowFrom.push(userId);
-  atomicWriteFile(filePath, JSON.stringify({ version: 1, allowFrom }, null, 2));
-}
-
-function readStrictAccountIndex(): string[] {
-  const filePath = resolveAccountIndexPath();
-  if (!fs.existsSync(filePath)) return [];
-  const parsed = JSON.parse(fs.readFileSync(filePath, "utf-8")) as unknown;
-  if (
-    !Array.isArray(parsed) ||
-    parsed.some(
-      (id) =>
-        typeof id !== "string" ||
-        id.trim() !== id ||
-        id.length === 0 ||
-        id.includes("..") ||
-        !/^[A-Za-z0-9._@-]{1,160}$/.test(id),
-    )
-  ) {
-    throw new Error("WeChat account index is invalid");
-  }
-  return [...new Set(parsed)];
 }
 
 /** Fail closed when a running provider no longer owns the sole authenticated account. */
@@ -299,213 +211,199 @@ export function isActiveWeixinAccount(
 ): boolean {
   try {
     const normalizedId = normalizeAccountId(accountId);
-    const indexedIds = readStrictAccountIndex();
+    if (hasWeixinAccountTransition()) return false;
+    const accounts = getWeixinNativeState().accounts();
+    const indexedIds = Object.keys(accounts);
+    if (accounts[normalizedId]?.enabled === false) return false;
     if (indexedIds.length !== 1 || normalizeAccountId(indexedIds[0]) !== normalizedId) {
       return false;
     }
-    if (expectedWirePeer !== undefined &&
-      (accountId !== normalizedId || indexedIds[0] !== normalizedId)) return false;
-    const account = expectedWirePeer === undefined
-      ? loadStoredWeixinAccountFile(indexedIds[0])
-      : readAccountFile(resolveAccountPath(normalizedId));
+    if (
+      expectedWirePeer !== undefined &&
+      (accountId !== normalizedId || indexedIds[0] !== normalizedId)
+    )
+      return false;
+    const account =
+      expectedWirePeer === undefined
+        ? loadStoredWeixinAccountFile(indexedIds[0])
+        : readAccountFile(resolveAccountPath(normalizedId));
     const token = account?.token?.trim();
     return Boolean(
-      account && token &&
-        account.userId?.trim() &&
-        (expectedToken === undefined || token === expectedToken.trim()) &&
-        (expectedWirePeer === undefined || account.userId === expectedWirePeer),
+      account &&
+      token &&
+      account.userId?.trim() &&
+      (expectedToken === undefined || token === expectedToken.trim()) &&
+      (expectedWirePeer === undefined || account.userId === expectedWirePeer),
     );
   } catch {
     return false;
   }
 }
 
-/**
- * Commit one authenticated WeChat identity and remove every other indexed account.
- * The previous index and account artifacts are restored if any write or cleanup fails.
- */
-export function replaceWeixinAccount(
+/** Commit credentials, native account registration and native grants together. */
+export async function replaceWeixinAccount(
   input: {
     accountId: string;
     token: string;
     baseUrl?: string;
     userId: string;
+    expectedConfigHash?: string | null;
   },
   onClearContextTokens?: (accountId: string) => void,
-): ReplaceWeixinAccountResult {
-  const accountId = normalizeAccountId(input.accountId);
+): Promise<ReplaceWeixinAccountResult> {
+  const native = getWeixinNativeState();
+  const delegated = await native.delegateAccountChange?.("replace", input);
+  if (delegated != null) return delegated as ReplaceWeixinAccountResult;
+  if (fs.existsSync(path.join(resolveWeixinStateDir(), "accounts.json")))
+    throw new Error("Legacy WeChat accounts must be migrated by the installer before signing in");
+  if (!/[a-z0-9]/i.test(input.accountId) || input.accountId.includes(".."))
+    throw new Error("A valid WeChat account ID is required");
+  const accountId = safeWeixinAccountId(normalizeAccountId(input.accountId));
+  if (accountId === "default" && input.accountId.trim().toLowerCase() !== "default")
+    throw new Error("An invalid WeChat account cannot fall back to the default account");
   const token = input.token.trim();
   const userId = input.userId.trim();
-  if (!accountId || !token || !userId) {
-    throw new Error("A complete WeChat account ID, token, and user ID are required");
-  }
-
-  const existingIds = readStrictAccountIndex();
-  const cleanupIds = existingIds.filter((id) => id !== accountId);
-  const aliasIds = cleanupIds.filter((id) => normalizeAccountId(id) === accountId);
-  const removedIds = cleanupIds.filter((id) => normalizeAccountId(id) !== accountId);
+  if (!token || !userId || userId === "*")
+    throw new Error("A complete authenticated WeChat identity is required");
+  const registration = await native.snapshotRegistration?.();
+  if (input.expectedConfigHash !== undefined && registration?.hash !== input.expectedConfigHash)
+    throw new Error("Configuration changed during WeChat login; start a new login");
+  const before = registration?.accounts ?? (await native.snapshotAccounts());
+  const existingIds = Object.keys(before);
+  const removedIds = existingIds.filter((id) => id !== accountId);
+  const priorOwner = loadStoredWeixinAccountFile(accountId)?.userId?.trim();
   const replacedAccounts = removedIds.map((id) => ({
     accountId: id,
-    ...(loadWeixinAccount(id)?.userId?.trim()
-      ? { userId: loadWeixinAccount(id)!.userId!.trim() }
+    ...(loadStoredWeixinAccountFile(id)?.userId?.trim()
+      ? { userId: loadStoredWeixinAccountFile(id)!.userId!.trim() }
       : {}),
   }));
-  const indexPath = resolveAccountIndexPath();
-  const snapshots = [
-    snapshotFile(indexPath),
-    ...accountArtifactPaths(accountId).map(snapshotFile),
-    ...cleanupIds.flatMap((id) => accountArtifactPaths(id).map(snapshotFile)),
-  ];
-
-  try {
-    saveWeixinAccount(accountId, {
-      token,
-      baseUrl: input.baseUrl,
-      userId,
-    });
-    const targetPaths = accountArtifactPaths(accountId);
-    for (const aliasId of aliasIds) {
-      const aliasPaths = accountArtifactPaths(aliasId);
-      for (let index = 1; index < aliasPaths.length; index += 1) {
-        if (fs.existsSync(aliasPaths[index]) && !fs.existsSync(targetPaths[index])) {
-          atomicWriteFile(targetPaths[index], fs.readFileSync(aliasPaths[index]));
+  const affected = [...new Set([...existingIds, accountId])];
+  await transitionWeixinAccount({
+    configurationHash: registration?.hash,
+    native,
+    before,
+    after: { [accountId]: before[accountId] ?? {} },
+    accountIds: affected,
+    desiredAllowFrom: (current) =>
+      Object.fromEntries(
+        affected.map((id) => [
+          id,
+          id === accountId
+            ? [...new Set([...(priorOwner === userId ? current[id] : []), userId])]
+            : [],
+        ]),
+      ),
+    files: affected.flatMap(accountArtifactPaths),
+    onPrepared: notifyAccountChanged,
+    changeFiles() {
+      saveWeixinAccount(accountId, { token, baseUrl: input.baseUrl, userId });
+      const rawId = deriveRawAccountId(accountId);
+      if (rawId) {
+        for (const suffix of [".sync.json", ".context-tokens.json"]) {
+          const alias = path.join(resolveAccountsDir(), `${rawId}${suffix}`);
+          const canonical = path.join(resolveAccountsDir(), `${accountId}${suffix}`);
+          if (fs.existsSync(alias) && !fs.existsSync(canonical))
+            atomicWriteFile(canonical, fs.readFileSync(alias));
         }
+        for (const suffix of [".json", ".sync.json", ".context-tokens.json"])
+          fs.rmSync(path.join(resolveAccountsDir(), `${rawId}${suffix}`), { force: true });
       }
-    }
-    ensureFrameworkAllowFromContains(accountId, userId);
-    for (const cleanupId of cleanupIds) {
-      clearWeixinAccount(cleanupId, { strict: true });
-    }
-    atomicWriteFile(indexPath, JSON.stringify([accountId], null, 2));
-  } catch (error) {
+      for (const id of removedIds) clearWeixinAccount(id, { strict: true });
+    },
+  });
+  for (const id of removedIds) {
     try {
-      restoreSnapshots(snapshots);
-    } catch (rollbackError) {
-      throw new Error(
-        `WeChat account replacement failed and rollback was incomplete: ${String(error)}; rollback: ${String(rollbackError)}`,
-        { cause: rollbackError },
-      );
-    }
-    throw error;
-  }
-
-  for (const cleanupId of cleanupIds) {
-    try {
-      onClearContextTokens?.(cleanupId);
+      deleteQuoteCacheForAccount(id);
     } catch (error) {
-      logger.warn(
-        `replaceWeixinAccount: in-memory context cleanup failed account=${cleanupId}: ${String(error)}`,
-      );
+      logger.warn(`WeChat quote cleanup failed: ${String(error)}`);
     }
-  }
-  logger.info(`replaceWeixinAccount: active=${accountId} replaced=${removedIds.length}`);
-  for (const listener of [...accountChangeListeners]) {
     try {
-      listener();
+      onClearContextTokens?.(id);
     } catch (error) {
-      logger.warn(`replaceWeixinAccount: account-change listener failed: ${String(error)}`);
+      logger.warn(`WeChat context cleanup failed: ${String(error)}`);
     }
   }
-  return { accountId, userId, replacedAccounts };
+  notifyAccountChanged();
+  let activationRequested: boolean | undefined;
+  if (native.requestActivation) {
+    try {
+      await native.requestActivation(accountId);
+      activationRequested = true;
+    } catch (error) {
+      activationRequested = false;
+      logger.warn(`WeChat account committed; activation is pending: ${String(error)}`);
+    }
+  }
+  return {
+    accountId,
+    userId,
+    replacedAccounts,
+    ...(activationRequested !== undefined ? { activationRequested } : {}),
+  };
 }
 
-/**
- * Remove all files associated with an account:
- *   - accounts/{accountId}.json                  (credentials)
- *   - accounts/{accountId}.sync.json             (getUpdates sync buf)
- *   - accounts/{accountId}.context-tokens.json   (context tokens on disk)
- *   - credentials/openclaw-weixin-{accountId}-allowFrom.json (authorized users)
- */
-export function clearWeixinAccount(accountId: string, options: { strict?: boolean } = {}): void {
-  for (const filePath of accountArtifactPaths(accountId)) {
+/** Credential/protocol file cleanup, called only inside the account transaction. */
+function clearWeixinAccount(accountId: string, options: { strict?: boolean } = {}): void {
+  for (const filename of accountArtifactPaths(accountId)) {
     try {
-      fs.unlinkSync(filePath);
+      fs.unlinkSync(filename);
     } catch (error) {
       if ((error as NodeJS.ErrnoException).code === "ENOENT") continue;
       if (options.strict) throw error;
-      logger.warn(`clearWeixinAccount: failed to remove ${filePath}: ${String(error)}`);
+      logger.warn(`WeChat credential cleanup failed: ${String(error)}`);
     }
   }
 }
 
-export function disconnectWeixinAccount(
+export async function disconnectWeixinAccount(
   accountId: string,
   onClearContextTokens?: (accountId: string) => void,
-): { cleared: boolean; loggedOut: boolean } {
-  const normalizedId = normalizeAccountId(accountId);
-  if (!/^[A-Za-z0-9._@-]{1,160}$/.test(normalizedId) || normalizedId.includes("..")) {
-    throw new Error("A safe WeChat account ID is required");
-  }
-  const indexedIds = readStrictAccountIndex();
-  const removedIds = [...new Set([normalizedId, ...indexedIds.filter(
-    (id) => normalizeAccountId(id) === normalizedId,
-  )])];
-  const indexPath = resolveAccountIndexPath();
-  const snapshots = [
-    snapshotFile(indexPath),
-    ...removedIds.flatMap((id) => accountArtifactPaths(id).map(snapshotFile)),
-  ];
+): Promise<{ cleared: boolean; loggedOut: boolean }> {
+  const native = getWeixinNativeState();
+  const delegated = await native.delegateAccountChange?.("disconnect", { accountId });
+  if (delegated != null) return delegated as { cleared: boolean; loggedOut: boolean };
+  if (fs.existsSync(path.join(resolveWeixinStateDir(), "accounts.json")))
+    throw new Error("Legacy WeChat accounts must be migrated before disconnecting");
+  if (!/[a-z0-9]/i.test(accountId) || accountId.includes(".."))
+    throw new Error("A valid WeChat account ID is required");
+  const id = safeWeixinAccountId(normalizeAccountId(accountId));
+  if (id === "default" && accountId.trim().toLowerCase() !== "default")
+    throw new Error("An invalid WeChat account cannot fall back to the default account");
+  const registration = await native.snapshotRegistration?.();
+  const before = registration?.accounts ?? (await native.snapshotAccounts());
+  const after = { ...before };
+  delete after[id];
+  await transitionWeixinAccount({
+    native,
+    configurationHash: registration?.hash,
+    before,
+    after,
+    accountIds: [id],
+    desiredAllowFrom: () => ({ [id]: [] }),
+    files: accountArtifactPaths(id),
+    onPrepared: notifyAccountChanged,
+    changeFiles: () => clearWeixinAccount(id, { strict: true }),
+  });
   try {
-    for (const removedId of removedIds) clearWeixinAccount(removedId, { strict: true });
-    atomicWriteFile(indexPath, JSON.stringify(
-      indexedIds.filter((id) => normalizeAccountId(id) !== normalizedId), null, 2,
-    ));
+    deleteQuoteCacheForAccount(id);
   } catch (error) {
-    restoreSnapshots(snapshots);
-    throw error;
+    logger.warn(`WeChat quote cleanup failed: ${String(error)}`);
   }
-  for (const removedId of removedIds) {
-    try {
-      onClearContextTokens?.(removedId);
-    } catch (error) {
-      logger.warn(`disconnectWeixinAccount: context cleanup failed: ${String(error)}`);
-    }
+  try {
+    onClearContextTokens?.(id);
+  } catch (error) {
+    logger.warn(`WeChat context cleanup failed: ${String(error)}`);
   }
-  for (const listener of [...accountChangeListeners]) {
-    try {
-      listener();
-    } catch (error) {
-      logger.warn(`disconnectWeixinAccount: account-change listener failed: ${String(error)}`);
-    }
-  }
+  notifyAccountChanged();
   return { cleared: true, loggedOut: true };
 }
 
-/**
- * Resolve the openclaw.json config file path.
- * Checks OPENCLAW_CONFIG env var, then state dir.
- */
-function resolveConfigPath(): string {
-  const envPath = process.env.OPENCLAW_CONFIG?.trim();
-  if (envPath) return envPath;
-  return path.join(resolveStateDir(), "openclaw.json");
-}
-
-/**
- * Read `routeTag` from openclaw.json (for callers without an `OpenClawConfig` object).
- * Checks per-account `channels.<id>.accounts[accountId].routeTag` first, then section-level
- * `channels.<id>.routeTag`. Matches `feat_weixin_extension` behavior; channel key is `"openclaw-weixin"`.
- *
- * The config is cached after the first read since routeTag does not change at runtime.
- */
-let cachedRouteTagSection: Record<string, unknown> | null | undefined;
-
+/** Resolve transport settings through the native runtime config snapshot. */
 function loadRouteTagSection(): Record<string, unknown> | null {
-  if (cachedRouteTagSection !== undefined) return cachedRouteTagSection;
   try {
-    const configPath = resolveConfigPath();
-    if (!fs.existsSync(configPath)) {
-      cachedRouteTagSection = null;
-      return null;
-    }
-    const raw = fs.readFileSync(configPath, "utf-8");
-    const cfg = JSON.parse(raw) as Record<string, unknown>;
-    const channels = cfg.channels as Record<string, unknown> | undefined;
-    const section = (channels?.["openclaw-weixin"] as Record<string, unknown>) ?? null;
-    cachedRouteTagSection = section;
-    return section;
+    return getWeixinNativeState().channelConfig?.() ?? null;
   } catch {
-    cachedRouteTagSection = null;
     return null;
   }
 }
@@ -528,41 +426,13 @@ export function loadConfigRouteTag(accountId?: string): string | undefined {
 /**
  * Read `botAgent` from `channels.openclaw-weixin.botAgent` in openclaw.json.
  * Returns the raw configured string (caller is responsible for sanitization)
- * or undefined when not set. Reuses the cached channel section.
+ * or undefined when not set. Reads the current native channel configuration.
  */
 export function loadConfigBotAgent(): string | undefined {
   const section = loadRouteTagSection();
   if (!section) return undefined;
   const value = section.botAgent;
   return typeof value === "string" && value.trim() ? value : undefined;
-}
-
-/**
- * Bump `channels.openclaw-weixin.channelConfigUpdatedAt` in openclaw.json on each successful login
- * so the gateway reloads config from disk (no empty `accounts: {}` placeholder).
- */
-export async function triggerWeixinChannelReload(): Promise<boolean> {
-  try {
-    const { mutateConfigFile } = await import("openclaw/plugin-sdk/config-mutation");
-    await mutateConfigFile({
-      mutate(cfg) {
-        const channels = (cfg.channels ?? {}) as Record<string, unknown>;
-        const existing = (channels["openclaw-weixin"] as Record<string, unknown> | undefined) ?? {};
-        cfg.channels = {
-          ...channels,
-          "openclaw-weixin": {
-            ...existing,
-            channelConfigUpdatedAt: new Date().toISOString(),
-          },
-        };
-      },
-    });
-    logger.info("triggerWeixinChannelReload: wrote channel config to openclaw.json");
-    return true;
-  } catch (err) {
-    logger.warn(`triggerWeixinChannelReload: failed to update config: ${String(err)}`);
-    return false;
-  }
 }
 
 // ---------------------------------------------------------------------------
@@ -590,13 +460,13 @@ type WeixinAccountConfig = {
 
 type WeixinSectionConfig = WeixinAccountConfig & {
   accounts?: Record<string, WeixinAccountConfig>;
-  /** Written on each successful login; see triggerWeixinChannelReload. */
+  /** Updated with the native account registration transaction. */
   channelConfigUpdatedAt?: string;
 };
 
-/** List accountIds from the index file (written at QR login). */
-export function listWeixinAccountIds(_cfg: OpenClawConfig): string[] {
-  return listIndexedWeixinAccountIds();
+/** OpenClaw channel configuration is the only account registration source. */
+export function listWeixinAccountIds(cfg: OpenClawConfig): string[] {
+  return Object.keys(nativeWeixinAccounts(cfg));
 }
 
 /** Resolve a weixin account by ID, merging config and stored credentials. */
@@ -622,7 +492,7 @@ export function resolveWeixinAccount(
     cdnBaseUrl: accountCfg.cdnBaseUrl?.trim() || CDN_BASE_URL,
     token,
     enabled: accountCfg.enabled !== false,
-    configured: Boolean(token),
+    configured: Boolean(token) && !hasWeixinAccountTransition(),
     name: accountCfg.name?.trim() || undefined,
   };
 }

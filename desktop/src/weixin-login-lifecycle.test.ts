@@ -74,21 +74,22 @@ describe("Weixin login lifecycle", () => {
     },
   );
 
-  it("persists credentials before reporting success without reloading plugin configuration", () => {
+  it("commits the native account before reporting success and binds QR login to its config", () => {
     const source = readRepositoryFile("plugins", "openclaw-weixin", "src", "channel.ts");
     const waitHandler = source.slice(
       source.indexOf("loginWithQrWait: async"),
-      source.indexOf("\n    },\n  },", source.indexOf("loginWithQrWait: async")),
+      source.indexOf("export function cancelNativeWeixinQrLogin"),
     );
 
     expect(waitHandler).toContain("replaceWeixinAccount");
+    expect(waitHandler).toContain("expectedConfigHash");
     expect(waitHandler).not.toContain("triggerWeixinChannelReload");
     expect(waitHandler.indexOf("replaceWeixinAccount")).toBeLessThan(
       waitHandler.lastIndexOf("return {"),
     );
   });
 
-  it("keeps QR polling in the main process and disconnects using native channel logout", () => {
+  it("keeps QR polling in the main process and disconnects through the native account transaction", () => {
     const source = readRepositoryFile("desktop", "src", "main.ts");
     const handler = source.slice(
       source.indexOf('"plugin:weixin:login-qr-wait"'),
@@ -97,7 +98,7 @@ describe("Weixin login lifecycle", () => {
 
     expect(handler).not.toContain("restartManagedGateway");
     expect(handler).not.toContain("writeFileSync");
-    expect(handler).toContain('"channels.logout"');
+    expect(handler).toContain('"weixin.account.disconnect"');
     expect(handler).toContain('beginWindowsNodeMxcWeixinAccountChange("disconnect")');
     expect(handler).toContain('guard.finish(result.ok ? "disconnected" : "cancelled")');
     expect(source).toContain("weixinQrSession.start(");

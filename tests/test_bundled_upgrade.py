@@ -1,5 +1,9 @@
 import json
+import os
+import shutil
 import sqlite3
+import stat
+import subprocess
 import tempfile
 import unittest
 from contextlib import closing
@@ -78,6 +82,21 @@ class BundledUpgradeTests(unittest.TestCase):
             tx.replace("desktop", "resources", self.root / "new")
         self.assertEqual((self.desktop / "resources/openclaw.asar").read_text(), "old-archive")
 
+    def test_native_weixin_migration_contracts(self):
+        node = shutil.which("node")
+        if node is None:
+            self.skipTest("Node.js is required for native WeChat migration contracts")
+        result = subprocess.run(
+            [node, "--test", "tests/weixin-native-migration.test.mjs"],
+            cwd=Path(__file__).resolve().parents[1],
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            timeout=120,
+        )
+        self.assertEqual(result.returncode, 0, (result.stdout + result.stderr)[-6000:])
+
     def test_failed_upgrade_restores_matching_desktop_runtime_and_configuration(self):
         tx = self.transaction()
         self.snapshot(tx)
@@ -132,6 +151,123 @@ class BundledUpgradeTests(unittest.TestCase):
         self.assertFalse(Path(str(database) + "-wal").exists())
         with closing(sqlite3.connect(database)) as connection:
             self.assertEqual(connection.execute("SELECT value FROM fixture").fetchall(), [("old",)])
+
+    @unittest.skipUnless(os.name == "nt", "Windows read-only file semantics")
+    def test_identical_readonly_file_is_not_replaced(self):
+        tx = self.transaction()
+        index = self.write(self.state / "state/repository/.git/objects/pack/fixture.idx", "index")
+        self.snapshot(
+            tx,
+            [{"sourcePath": str(index), "stagedPath": str(index), "kind": "workspace"}],
+        )
+        index.chmod(stat.S_IREAD)
+        before = index.stat()
+        tx.touch_data()
+        with patch("deployer.bundled_upgrade._durable_replace", wraps=_durable_replace) as replace:
+            tx.rollback()
+        self.assertNotIn(index, [Path(call.args[1]) for call in replace.call_args_list])
+        self.assertEqual(index.read_text(), "index")
+        self.assertEqual(index.stat().st_mode, before.st_mode)
+        self.assertEqual(index.stat().st_mtime_ns, before.st_mtime_ns)
+        self.assertEqual(tx.data["phase"], "rolled-back")
+
+    @unittest.skipUnless(os.name == "nt", "Windows read-only replacement semantics")
+    def test_changed_readonly_file_is_restored_with_its_readonly_attribute(self):
+        tx = self.transaction()
+        self.snapshot(tx)
+        self.config.write_text('{"new":true}', encoding="utf-8")
+        self.config.chmod(stat.S_IREAD)
+        tx.touch_data()
+        tx.rollback()
+        self.assertEqual(self.config.read_text(), '{"old":true}')
+        self.assertTrue(self.config.stat().st_file_attributes & stat.FILE_ATTRIBUTE_READONLY)
+        index = json.loads((tx.backup_dir / "failed-state/index.json").read_text())
+        captured = next(key for key, source in index.items() if source == str(self.config))
+        self.assertEqual((tx.backup_dir / "failed-state" / captured).read_text(), '{"new":true}')
+
+    @unittest.skipUnless(os.name == "nt", "Windows read-only replacement semantics")
+    def test_failed_readonly_restore_keeps_attribute_and_can_resume(self):
+        tx = self.transaction()
+        self.snapshot(tx)
+        self.config.write_text('{"new":true}', encoding="utf-8")
+        self.config.chmod(stat.S_IREAD)
+        tx.touch_data()
+        with (
+            patch(
+                "deployer.bundled_upgrade._durable_replace",
+                side_effect=PermissionError("blocked replacement"),
+            ),
+            self.assertRaisesRegex(PermissionError, "blocked replacement"),
+        ):
+            tx.rollback()
+        self.assertEqual(self.config.read_text(), '{"new":true}')
+        self.assertTrue(self.config.stat().st_file_attributes & stat.FILE_ATTRIBUTE_READONLY)
+        self.assertEqual(tx.data["phase"], "rolling-back")
+        staged = self.config.with_name(f".{self.config.name}.{tx.data['id']}.restore")
+        self.assertTrue(staged.exists())
+        tx.close()
+        recovered = BundledUpgrade.load(self.desktop, self.runtime, self.state, self.user_data)
+        self.transactions.append(recovered)
+        recovered.rollback()
+        self.assertEqual(self.config.read_text(), '{"old":true}')
+        self.assertTrue(self.config.stat().st_file_attributes & stat.FILE_ATTRIBUTE_READONLY)
+        self.assertFalse(staged.exists())
+        self.assertEqual(recovered.data["phase"], "rolled-back")
+
+    @unittest.skipUnless(os.name == "nt", "Windows read-only deletion semantics")
+    def test_new_readonly_file_is_preserved_before_removal(self):
+        tx = self.transaction()
+        self.snapshot(tx)
+        added = self.write(self.state / "state/new-readonly.txt", "failed-upgrade-file")
+        added.chmod(stat.S_IREAD)
+        tx.touch_data()
+        tx.rollback()
+        self.assertFalse(added.exists())
+        index = json.loads((tx.backup_dir / "failed-state/index.json").read_text())
+        captured = next(key for key, source in index.items() if source == str(added))
+        self.assertEqual(
+            (tx.backup_dir / "failed-state" / captured).read_text(), "failed-upgrade-file"
+        )
+        self.assertEqual(tx.data["phase"], "rolled-back")
+
+    def test_identical_sqlite_main_file_is_still_restored_and_sidecars_removed(self):
+        tx = self.transaction()
+        database = self.state / "state/openclaw.sqlite"
+        database.parent.mkdir()
+        with closing(sqlite3.connect(database)) as connection, connection:
+            connection.execute("CREATE TABLE fixture(value TEXT)")
+        snapshot = tx.backup_dir / "snapshot.sqlite"
+        snapshot.write_bytes(database.read_bytes())
+        self.snapshot(
+            tx,
+            [
+                {
+                    "sourcePath": str(database),
+                    "stagedPath": str(snapshot),
+                    "kind": "verified-sqlite-or-audit",
+                }
+            ],
+        )
+        wal = self.write(Path(str(database) + "-wal"), "stale-wal")
+        tx.touch_data()
+        with patch("deployer.bundled_upgrade._durable_replace", wraps=_durable_replace) as replace:
+            tx.rollback()
+        self.assertIn(database, [Path(call.args[1]) for call in replace.call_args_list])
+        self.assertFalse(wal.exists())
+        self.assertEqual(database.read_bytes(), snapshot.read_bytes())
+
+    @unittest.skipUnless(os.name == "nt", "Windows read-only tree cleanup semantics")
+    def test_program_rollback_removes_readonly_payload_files(self):
+        tx = self.transaction()
+        self.snapshot(tx)
+        payload = self.root / "new-resources"
+        readonly = self.write(payload / "nested/readonly.bin", "new-program")
+        readonly.chmod(stat.S_IREAD)
+        tx.replace("desktop", "resources", payload)
+        tx.rollback()
+        self.assertEqual((self.desktop / "resources/openclaw.asar").read_text(), "old-archive")
+        self.assertFalse((self.desktop / "resources/nested/readonly.bin").exists())
+        self.assertEqual(tx.data["phase"], "rolled-back")
 
     def test_interrupted_publication_recovers_after_reloading_the_journal(self):
         tx = self.transaction()
@@ -240,6 +376,19 @@ class BundledUpgradeTests(unittest.TestCase):
         tx.rollback()
         self.assertEqual((self.state / "_internal/python.dll").read_text(), "old-runtime")
         self.assertEqual((self.state / "MicroClawInstaller.exe").read_text(), "old-uninstaller")
+
+    def test_failed_migration_restores_the_complete_previous_weixin_plugin(self):
+        tx = self.transaction()
+        self.snapshot(tx)
+        plugin = self.state / "extensions/openclaw-weixin"
+        self.write(plugin / "package.json", '{"version":"old"}')
+        self.write(plugin / "dist/index.js", "old-plugin")
+        tx.replace("plugin", "openclaw-weixin", None)
+        self.write(plugin / "package.json", '{"version":"new"}')
+        self.write(plugin / "dist/index.js", "new-plugin")
+        tx.rollback()
+        self.assertEqual((plugin / "dist/index.js").read_text(), "old-plugin")
+        self.assertEqual((plugin / "package.json").read_text(), '{"version":"old"}')
 
 
 if __name__ == "__main__":

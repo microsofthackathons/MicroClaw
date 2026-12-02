@@ -1,0 +1,13 @@
+{
+  "name": "@tencent-weixin/openclaw-weixin",
+  "version": "2.4.10",
+  "source": "https://cdn.jsdelivr.net/npm/@tencent-weixin/openclaw-weixin@2.4.10/",
+  "fileManifestSource": "https://data.jsdelivr.com/v1/package/npm/@tencent-weixin/openclaw-weixin@2.4.10",
+  "fileManifest": "tencent-weixin-openclaw-weixin-2.4.10.files.json",
+  "fileManifestSha256": "0ac13b06418a416c8c80d9fd5628a2b1708fdc0c7eb5ad2c796a0698c7fea106",
+  "archive": "tencent-weixin-openclaw-weixin-2.4.10.repacked.tgz",
+  "archiveSha256": "8453fa81e09fb66e86536c03a6da3f2a6a2ebf12962f6d72f5acb9733c8941e0",
+  "fileCount": 131,
+  "archiveKind": "deterministic-repack-of-sha256-verified-npm-release-files",
+  "note": "The npm registry TLS handshake was unavailable from the build host. Every file was fetched over verified HTTPS and checked against jsDelivr's release file manifest. This is not a byte-identical copy of Tencent's npm tarball."
+}

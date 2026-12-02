@@ -1,7 +1,6 @@
 import path from "node:path";
 import { randomUUID } from "node:crypto";
 
-import { createTypingCallbacks } from "openclaw/plugin-sdk/channel-outbound";
 import { resolvePreferredOpenClawTmpDir } from "openclaw/plugin-sdk/temp-path";
 import type { PluginRuntime } from "openclaw/plugin-sdk/core";
 
@@ -13,7 +12,6 @@ import {
   onWeixinAccountChanged,
   watchWeixinAccountState,
 } from "../auth/accounts.js";
-import { resolveWeixinCommandAuthorization } from "../auth/authorization.js";
 import { readFrameworkAllowFromList } from "../auth/pairing.js";
 import { downloadRemoteImageToTemp } from "../cdn/upload.js";
 import { resolveReplyProgressMessagesEnabled } from "../config/reply-progress.js";
@@ -28,13 +26,19 @@ import {
   setContextToken,
   weixinMessageToMsgContext,
   getContextTokenFromMsgContext,
+  getWeixinMessageId,
   isMediaItem,
+  resolveStoredQuoteContext,
 } from "./inbound.js";
 import type { WeixinInboundMediaOpts } from "./inbound.js";
 import { sendWeixinMediaFile } from "./send-media.js";
 import { StreamingMarkdownFilter } from "./markdown-filter.js";
 import { sendMessageWeixin } from "./send.js";
 import { WeixinReplyProgressSender } from "./reply-progress-sender.js";
+import { withPublishedModelRuntime } from "./dispatch-options.js";
+import { resolveWeixinInboundAuthorization } from "./authorization.js";
+import { loadTypingCallbacksFactory } from "./typing.js";
+import { getActiveQuoteMediaSubdir, getQuoteStore } from "./quote-store.js";
 import { handleSlashCommand } from "./slash-commands.js";
 import {
   assertMxcWeixinIngressReleased,
@@ -195,11 +199,13 @@ export async function processOneMessage(
     const downloaded = await downloadMediaFromItem(mediaItem, {
       cdnBaseUrl: deps.cdnBaseUrl,
       saveMedia: deps.channelRuntime.media.saveMediaBuffer,
+      mediaSubdir: getActiveQuoteMediaSubdir(deps.accountId),
       log: deps.log,
       errLog: deps.errLog,
       label,
     });
     Object.assign(mediaOpts, downloaded);
+    if (refMediaItem) mediaOpts.referencedMedia = true;
   }
   const mediaDownloadMs = Date.now() - mediaDownloadStart;
 
@@ -219,29 +225,55 @@ export async function processOneMessage(
 
   const senderId = full.from_user_id ?? "";
 
-  const fromStore = readFrameworkAllowFromList(deps.accountId);
-  const { senderAllowedForCommands, commandAuthorized } = resolveWeixinCommandAuthorization(
-    deps.config,
-    rawBody,
+  const fromStore = await readFrameworkAllowFromList(deps.accountId);
+  const { senderAllowed, commandAuthorized } = await resolveWeixinInboundAuthorization({
+    accountId: deps.accountId,
     senderId,
-    fromStore,
-  );
+    rawBody,
+    config: deps.config,
+    commands: deps.channelRuntime.commands,
+    allowFrom: fromStore,
+  });
 
-  if (!senderAllowedForCommands) {
+  if (!senderAllowed) {
     logger.info(`authorization: dropping message from=${senderId} outcome=unauthorized`);
     return;
   }
 
   ctx.CommandAuthorized = commandAuthorized;
   logger.debug(
-    `authorization: senderId=${senderId} commandAuthorized=${String(commandAuthorized)} senderAllowed=${String(senderAllowedForCommands)}`,
+    `authorization: senderId=${senderId} commandAuthorized=${String(commandAuthorized)} senderAllowed=${String(senderAllowed)}`,
   );
 
   if (debug) {
     debugTrace.push(
       "── 鉴权 & 路由 ──",
-      `│ auth: cmdAuthorized=${String(commandAuthorized)} senderAllowed=${String(senderAllowedForCommands)}`,
+      `│ auth: cmdAuthorized=${String(commandAuthorized)} senderAllowed=${String(senderAllowed)}`,
     );
+  }
+
+  resolveStoredQuoteContext(ctx, full, deps.accountId);
+  const inboundMessageId = getWeixinMessageId(full);
+  if (inboundMessageId) {
+    try {
+      await getQuoteStore()?.put({
+        accountId: deps.accountId,
+        conversationId: senderId,
+        messageId: inboundMessageId,
+        direction: "inbound",
+        body: ctx.Body,
+        ...(ctx.MediaPath ? { sourceMediaPath: ctx.MediaPath } : {}),
+        ...(ctx.MediaType ? { mediaMime: ctx.MediaType } : {}),
+        ...(mainMediaItem?.file_item?.file_name
+          ? { mediaName: mainMediaItem.file_item.file_name }
+          : {}),
+        createdAt: full.create_time_ms ?? Date.now(),
+      });
+    } catch (err) {
+      logger.warn(
+        `quote cache: failed to save inbound message id=${inboundMessageId}: ${String(err)}`,
+      );
+    }
   }
 
   const route = deps.channelRuntime.routing.resolveAgentRoute({
@@ -337,12 +369,14 @@ export async function processOneMessage(
           baseUrl: deps.baseUrl,
           token: deps.token,
           contextToken,
+          accountId: deps.accountId,
         },
       })
     : undefined;
   const humanDelay = deps.channelRuntime.reply.resolveHumanDelayConfig(deps.config, route.agentId);
 
   const hasTypingTicket = Boolean(deps.typingTicket);
+  const createTypingCallbacks = await loadTypingCallbacksFactory();
   const typingCallbacks = createTypingCallbacks({
     start: hasTypingTicket
       ? () =>
@@ -432,10 +466,7 @@ export async function processOneMessage(
               logger.debug(`outbound: local file path resolved filePath=${filePath}`);
             } else if (mediaUrl.startsWith("http://") || mediaUrl.startsWith("https://")) {
               logger.debug(`outbound: downloading remote mediaUrl=${mediaUrl.slice(0, 80)}...`);
-              filePath = await downloadRemoteImageToTemp(
-                mediaUrl,
-                LEGACY_MEDIA_OUTBOUND_TEMP_DIR,
-              );
+              filePath = await downloadRemoteImageToTemp(mediaUrl, LEGACY_MEDIA_OUTBOUND_TEMP_DIR);
               logger.debug(`outbound: remote image downloaded to filePath=${filePath}`);
             } else {
               logger.warn(
@@ -451,6 +482,7 @@ export async function processOneMessage(
                   contextToken,
                   runId,
                   isActive: accountStillActive,
+                  accountId: deps.accountId,
                 },
               });
               emitWeixinMessageSent({
@@ -475,6 +507,7 @@ export async function processOneMessage(
                 contextToken,
                 runId,
                 isActive: accountStillActive,
+                accountId: deps.accountId,
               },
               cdnBaseUrl: deps.cdnBaseUrl,
             });
@@ -499,6 +532,7 @@ export async function processOneMessage(
                 contextToken,
                 runId,
                 isActive: accountStillActive,
+                accountId: deps.accountId,
               },
             });
             emitWeixinMessageSent({
@@ -550,6 +584,7 @@ export async function processOneMessage(
             runId,
             errLog: deps.errLog,
             isActive: accountStillActive,
+            accountId: deps.accountId,
           });
         }
       },
@@ -577,31 +612,37 @@ export async function processOneMessage(
     await deps.channelRuntime.reply.withReplyDispatcher({
       dispatcher,
       run: () =>
-        deps.channelRuntime.reply.dispatchReplyFromConfig({
-          ctx: finalized,
-          cfg: deps.config,
-          dispatcher,
-          replyOptions: {
-            ...replyOptions,
-            ...(replyProgressSender?.replyOptions ?? {}),
-            abortSignal: accountAbortController.signal,
-            disableBlockStreaming: true,
-            onAgentRunStart: (actualRunId) => {
-              if (!dispatchActive || !accountStillActive()) {
-                deps.errLog("weixin remote approval reason=source-run-callback-inactive");
-                return;
-              }
-              void deps.remoteApprovalTransport?.intercept({
-                message: full,
-                agentId: route.agentId ?? "",
-                sessionKey: route.sessionKey ?? "",
-                sourcePhase: "run",
-                runId: actualRunId,
-                isActive: accountStillActive,
-              }).catch(() => deps.errLog("weixin remote approval reason=source-run-binding-unavailable"));
+        deps.channelRuntime.reply.dispatchReplyFromConfig(
+          withPublishedModelRuntime({
+            ctx: finalized,
+            cfg: deps.config,
+            dispatcher,
+            replyOptions: {
+              ...replyOptions,
+              ...(replyProgressSender?.replyOptions ?? {}),
+              abortSignal: accountAbortController.signal,
+              disableBlockStreaming: true,
+              onAgentRunStart: (actualRunId) => {
+                if (!dispatchActive || !accountStillActive()) {
+                  deps.errLog("weixin remote approval reason=source-run-callback-inactive");
+                  return;
+                }
+                void deps.remoteApprovalTransport
+                  ?.intercept({
+                    message: full,
+                    agentId: route.agentId ?? "",
+                    sessionKey: route.sessionKey ?? "",
+                    sourcePhase: "run",
+                    runId: actualRunId,
+                    isActive: accountStillActive,
+                  })
+                  .catch(() =>
+                    deps.errLog("weixin remote approval reason=source-run-binding-unavailable"),
+                  );
+              },
             },
-          },
-        }),
+          }),
+        ),
     });
     logger.debug(`dispatchReplyFromConfig: done agentId=${route.agentId ?? "(none)"}`);
   } catch (err) {
@@ -666,6 +707,7 @@ export async function processOneMessage(
             contextToken,
             runId,
             isActive: accountStillActive,
+            accountId: deps.accountId,
           },
         });
         logger.info(`debug-timing: sent OK`);

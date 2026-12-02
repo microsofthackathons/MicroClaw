@@ -10,7 +10,7 @@ import {
 import { resolveStoredWindowsNodeMxcWeixinAccountPath } from "./windows-node-mxc-weixin";
 
 const CANDIDATE_BOUND_AT = new Date(0).toISOString();
-const SAFE_ACCOUNT_ID_PATTERN = /^[A-Za-z0-9._@-]{1,160}$/;
+const SAFE_ACCOUNT_ID_PATTERN = /^[a-z0-9][a-z0-9_-]{0,63}$/;
 
 type JsonRecord = Record<string, unknown>;
 
@@ -66,7 +66,12 @@ function readJson(filePath: string): unknown {
 function normalizeAccountId(value: unknown): string | null {
   if (typeof value !== "string") return null;
   const accountId = value.trim().toLowerCase();
-  if (!accountId || accountId.includes("..") || !SAFE_ACCOUNT_ID_PATTERN.test(accountId)) {
+  if (
+    !accountId ||
+    accountId.includes("..") ||
+    !SAFE_ACCOUNT_ID_PATTERN.test(accountId) ||
+    ["constructor", "prototype", "__proto__"].includes(accountId)
+  ) {
     return null;
   }
   return accountId;
@@ -102,8 +107,20 @@ export function readWeixinRemoteApprovalActivationOptions(params: {
   const config = asRecord(params.config);
   const pluginEntries = asRecord(asRecord(config.plugins).entries);
   const weixinEnabled = asRecord(pluginEntries["openclaw-weixin"]).enabled === true;
-  const accountIndexPath = path.join(params.stateDir, "openclaw-weixin", "accounts.json");
-  const rawAccountIds = fs.existsSync(accountIndexPath) ? readJson(accountIndexPath) : [];
+  const channelAccounts = asRecord(asRecord(config.channels)["openclaw-weixin"]).accounts;
+  const pending = fs.existsSync(
+    path.join(params.stateDir, "openclaw-weixin", "account-transition.json"),
+  );
+  const legacyUnmigrated =
+    channelAccounts === undefined &&
+    fs.existsSync(path.join(params.stateDir, "openclaw-weixin", "accounts.json"));
+  const rawAccountIds =
+    pending ||
+    legacyUnmigrated ||
+    (channelAccounts !== undefined &&
+      (!channelAccounts || typeof channelAccounts !== "object" || Array.isArray(channelAccounts)))
+      ? null
+      : Object.keys(asRecord(channelAccounts));
   if (!Array.isArray(rawAccountIds) || rawAccountIds.length === 0) {
     return {
       weixinEnabled,

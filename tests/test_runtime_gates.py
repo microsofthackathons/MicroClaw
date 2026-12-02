@@ -147,7 +147,7 @@ class RuntimeGateTests(unittest.TestCase):
     def test_build_does_not_stage_weixin_archives(self):
         build_script = (ROOT / "build.ps1").read_text(encoding="utf-8")
         for archive in (
-            "tencent-weixin-openclaw-weixin-2.4.6.tgz",
+            "tencent-weixin-openclaw-weixin-2.4.10.repacked.tgz",
             "zod-4.4.3.tgz",
             "qrcode-terminal-0.12.0.tgz",
         ):

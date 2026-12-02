@@ -1,6 +1,6 @@
 {
   "id": "openclaw-weixin",
-  "version": "2.4.6",
+  "version": "2.4.10",
   "channels": [
     "openclaw-weixin"
   ],
@@ -18,5 +18,12 @@
     "type": "object",
     "additionalProperties": false,
     "properties": {}
-  }
+  },
+  "backupResources": [
+    {
+      "scope": "state",
+      "relativePath": "openclaw-weixin/ref-messages.sqlite",
+      "disposition": "include"
+    }
+  ]
 }
