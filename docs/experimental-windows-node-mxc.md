@@ -19,12 +19,14 @@ behavior. They can access resources independently of the selected MXC folders.
 Do not treat the sandbox switch or folder list as a restriction on those
 Gateway-hosted features.
 
-MicroClaw defaults to On. Only a probe that positively identifies the Windows
-installation as unsupported permits automatic startup with MXC Off and a
-disabled switch and warning. Missing, damaged, inconclusive, or contradictory
-runtime evidence instead leaves requested protection unavailable and fails
-closed. Older `limited-dacl` selections migrate to Full; DACL containment is no
-longer offered or automatically selected.
+MicroClaw defaults to Off for fresh installations; users can enable MXC in
+**Settings → Security**, and existing saved selections are preserved. When MXC
+is enabled, only a probe that positively identifies the Windows installation as
+unsupported permits automatic startup with MXC Off and a disabled switch and
+warning. Missing, damaged, inconclusive, or contradictory runtime evidence
+instead leaves requested protection unavailable and fails closed. Older
+`limited-dacl` selections migrate to Full; DACL containment is no longer offered
+or automatically selected.
 
 The node connects only to the managed loopback Gateway and has its own device
 identity in MicroClaw's user-data directory. Its Gateway credential is passed

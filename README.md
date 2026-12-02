@@ -298,9 +298,10 @@ npm run lint:sarif    # outputs eslint-results.sarif
 ## Sandbox Isolation
 
 **Settings → Security** enables or disables MXC Full containment for Windows Node commands.
-Full is the default and requires an attested filesystem boundary; failed or uncertain activation
-stays locked rather than silently falling back to unsandboxed execution. Only a positively
-unsupported installation starts with sandboxing Off and the switch unavailable.
+Fresh installations default to **Off**; enabling MXC Full requires an attested filesystem boundary,
+and failed or uncertain activation stays locked rather than silently falling back to unsandboxed
+execution. Existing saved selections are preserved, and only a positively unsupported installation
+keeps sandboxing Off with the switch unavailable.
 
 **Off intentionally runs Windows Node commands without MXC**, with your Windows account's
 permissions. Gateway-native tools, plugins, channels, Cron, Hooks, and Canvas are outside this
