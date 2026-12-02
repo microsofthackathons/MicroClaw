@@ -22,6 +22,11 @@ import { GatewayStartupTiming, type StartupTimingEvent } from "./startup-timing"
 import { RuntimePreparationTiming, parseRuntimeTiming } from "./runtime-preparation-timing";
 import { prepareBundledOpenClawDir } from "./bundled-runtime";
 import { INSTALLER_RUNTIME_ARGUMENT, prepareInstallerRuntime } from "./installer-runtime";
+import {
+  INSTALLER_BUNDLED_PLUGINS_ARGUMENT,
+  INSTALLER_BUNDLED_PLUGINS_RECEIPT,
+  prepareInstallerBundledPlugins,
+} from "./installer-bundled-plugins";
 import { assertBundledUpgradeComplete } from "./bundled-upgrade-guard";
 import {
   BackgroundSearchProvider,
@@ -9862,6 +9867,14 @@ const applicationStartup = app.whenReady().then(async () => {
               nativeAccountStorageVersion: 1,
             })}`,
           );
+        }
+        if (runtimeRoot && process.argv.includes(INSTALLER_BUNDLED_PLUGINS_ARGUMENT)) {
+          const bundledPlugins = prepareInstallerBundledPlugins({
+            todoPluginSource: resolveTodoPluginRoot(app.isPackaged, process.resourcesPath),
+            stateDir: getOpenClawStateDir(),
+            hostPackageDir: path.join(runtimeRoot, "node_modules", "openclaw"),
+          });
+          console.log(`${INSTALLER_BUNDLED_PLUGINS_RECEIPT}${JSON.stringify(bundledPlugins)}`);
         }
         return runtimeRoot;
       }),

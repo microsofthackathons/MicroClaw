@@ -1,6 +1,6 @@
 # MicroClaw 内置 OpenClaw 升级手册
 
-更新日期：2026-12-01。本文面向维护者，配合 [安装与事务设计](bundled-runtime-upgrade.md) 使用。
+更新日期：2026-12-02。本文面向维护者，配合 [安装与事务设计](bundled-runtime-upgrade.md) 使用。
 每次升级另建计划和验收记录，不把历史通过结果当作新版本已兼容。
 
 ## 1. 升级范围和基线
@@ -24,11 +24,11 @@
 | MXC / Windows Node | `desktop/src/openclaw-approval-replay-compat.mjs`；`windows-node-mxc-*`；`windows-node-host/` | 一次性审批、命令/CWD/访问声明绑定、远程审批身份、拒绝及未知执行结果处理、宿主锁定、Cron 暂停恢复围栏 |
 | 审批显示 / Agent 创建 | `openclaw-approval-display-compat.mjs`、`openclaw-system-agent-input-compat.mjs` | 脱敏显示、原审批权限、参数预检；模块拆分后不能默默丢失功能 |
 | 微信 | `plugins/openclaw-weixin/`、资源 staging、`weixin-plugin-convergence.ts` | SDK exports、编译、单账号状态、扫码取消/过期、热加载/退出；MXC ingress、媒体和账号代际围栏 |
-| 待办插件 | `plugins/microclaw-todos/`、`desktop/src/todos/` | 宿主版本检查、工具注册、持久化读写、禁用策略不被覆盖 |
+| 待办插件 | `plugins/microclaw-todos/`、`desktop/src/todos/`、`desktop/src/installer-bundled-plugins.ts` | 宿主版本检查、工具注册、持久化读写、禁用策略不被覆盖；安装器在 Doctor 前发布新的内容寻址目录 `microclaw-todos-<sha256>` 并同步更新 `plugins.load.paths`，回滚时清理新目录并恢复旧路径 |
 | 本地模型 | `local-model-service.ts`、`openclaw-local-model-compat.mjs`、`openclaw-fs-safe-compat.mjs` | 官方 provider 独立固定版本；安装/热加载/下载分别确认；精确模型、缓存、禁用状态保留 |
 | 联网搜索 | 默认 Parallel 插件及 `web-search-service` | 官方固定包来源、默认 `parallel-free`、已有配置/密钥不被重置、实际工具注册 |
 | 配置和模型 | `default-model-write.ts`、`model-config-application.ts` | config RPC 参数、无重启应用、写入回执、失败不能误报成功 |
-| 安装/备份/迁移 | `deployer/assets/upgrade-backup.mjs`、`bundled_upgrade.py`、`windows_setup.py` | 一致性快照、未知源版本拒绝、事务恢复、既有数据读写、拒绝降级 |
+| 安装/备份/迁移 | `deployer/assets/upgrade-backup.mjs`、`bundled_upgrade.py`、`windows_setup.py` | 一致性快照、未知源版本拒绝、事务恢复、既有数据读写、拒绝降级；全部自研内置插件（`openclaw-weixin`、`microclaw-todos`）在 Doctor 前随核心一起同步并纳入回滚 |
 
 审查实际发行包的补丁位置和调用语义后才能更新模块名与哈希。保留精确匹配和未知源码拒绝，
 不得用通配版本、跳过校验、关闭 MXC、自动重启或重新登录来掩盖不兼容。
@@ -78,22 +78,37 @@ readiness Agent 与当前 transition 的会话归属，不能把 `AGENT_SELECTIO
 
 ## 5. 覆盖升级与恢复验收
 
-当前 ASAR 安装路径跨核心版本时，在恢复点之后运行目标版本
-`doctor --fix --non-interactive`，再做受控 Gateway 和 Agent 历史读取校验。
-新安装和同核心版本修复不执行跨版本 Doctor。
+当前 ASAR 安装路径跨核心版本时，在恢复点之后先通过桌面准备助手
+`--prepare-installer-runtime --prepare-installer-weixin --prepare-installer-bundled-plugins`
+同步升级全部自研内置插件（`openclaw-weixin`、`microclaw-todos`），
+并更新已有 `openclaw.json` 的 `plugins.load.paths`（不覆盖用户禁用策略或自定义插件路径），
+再运行目标版本 `doctor --fix --non-interactive`，以及受控 Gateway 和 Agent 历史读取校验。
+新安装和同核心版本修复在无需迁移旧微信授权时不执行跨版本 Doctor。
 2026-11-09 旧 npm 流程的“跳过 Doctor”说明不能用于当前 ASAR 跨版本流程。
-实现依据：`WindowsSetup._validate_bundled_upgrade` 和 `_validate_bundled_migration`。
+实现依据：`WindowsSetup._prepare_desktop_runtime`、`_validate_bundled_upgrade` 和
+`_validate_bundled_migration`。
 
-用旧安装产物在隔离环境建立真实数据库、消息、工作区、附件、插件状态和权限策略，然后：
+> **关键约束（自研插件必须先于 Doctor 升级）**：OpenClaw 2026.11.13 起，独立运行的
+> `doctor --non-interactive` 只要遇到已加载插件注册失败，就会以非零退出码失败
+> （`Doctor finished with plugin load errors.`）。因为 `microclaw-todos` 绑定严格宿主版本且存放在
+> `~/.openclaw/bundled-plugins/microclaw-todos-<sha256>` 并由 `plugins.load.paths` 引用，
+> 不能等桌面首次启动再更新；否则 Doctor 会加载旧版插件并触发整次升级回滚。
+> 后续新增任何强绑定 OpenClaw 版本的自研插件，也必须同步接入安装器准备回执、`BundledUpgrade`
+> 事务回滚和升级前配置路径更新。
 
-1. 正常覆盖升级：恢复归档校验 → 新运行时 → Doctor → Gateway 就绪 → 所有 Agent 历史读取 → 提交。
-2. 验证既有内容、账号身份、用户禁用策略和缓存保留，并能新建会话/写入。
+用旧安装产物在隔离环境建立真实数据库、消息、工作区、附件、已启用的基线自研插件
+（`microclaw-todos` 等）及插件状态和权限策略，然后：
+
+1. 正常覆盖升级：恢复归档校验 → 新运行时与全部自研内置插件就绪 → `plugins.load.paths` 同步 → Doctor → Gateway 就绪 → 所有 Agent 历史读取 → 内置插件完整性复核 → 提交。
+2. 验证既有内容、账号身份、自研插件目标版本与加载路径、用户禁用策略和缓存保留，并能新建会话/写入。
 3. 重启及同版重装，验证幂等；未来升级快照接口也须在目标核心上执行。
-4. 注入迁移失败和发布中断，验证恢复旧程序与数据；WAL/SHM 不能污染恢复后的数据库。
+4. 注入迁移失败和发布中断，验证恢复旧程序、旧版自研内置插件（含移除新 `microclaw-todos-<sha256>` 并恢复旧 `plugins.load.paths`）与旧数据；WAL/SHM 不能污染恢复后的数据库。
 5. 验证损坏备份、活跃数据库所有者、未知源码和降级都会拒绝继续，证据保留。
 
 目录隔离不等于系统隔离。完整图形安装涉及 HKCU、快捷方式、Defender，必须在独立 VM/测试账号验证。
 本机可验证冻结安装器的数据/桌面路径，但不得称为完整系统安装验收。
+隔离覆盖升级夹具不得只用 `"plugins": {"allow": []}` 跳过自研插件加载；基线包中存在的
+`microclaw-todos` 须在 `seed` 阶段真实部署并启用，确保 Doctor 与回滚验证覆盖实际插件升级路径。
 
 可复用入口是 `scripts/verify_bundled_runtime_upgrade.py` 和
 `scripts/verify_bundled_history.cjs`。用项目 `.venv/Scripts/python.exe` 执行，

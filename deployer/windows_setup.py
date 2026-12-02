@@ -12,6 +12,7 @@ import platform
 import re
 import shutil
 import socket
+import stat
 import subprocess
 import sys
 import tempfile
@@ -52,6 +53,7 @@ from deployer.openclaw_upgrade import (
     UpgradeBackupMode,
     UpgradeInProgressError,
     UpgradePhase,
+    _atomic_json_write,
     managed_state_paths,
     process_is_alive,
     process_started_at,
@@ -102,6 +104,13 @@ _SEARCH_PLUGINS = {
     "brave": ("brave", "@openclaw/brave-plugin"),
     "tavily": ("tavily", "@openclaw/tavily-plugin"),
 }
+_TODO_PLUGIN_ID = "microclaw-todos"
+_TODO_PLUGIN_PACKAGE = "@microclaw/todos"
+_TODO_PLUGIN_ASSETS = ("package.json", "openclaw.plugin.json", "index.mjs", "store.mjs")
+_TODO_PLUGIN_MAX_FILE_BYTES = 1024 * 1024
+_TODO_PLUGIN_DIR_RE = re.compile(r"^microclaw-todos-[a-f0-9]{64}$")
+_INSTALLER_BUNDLED_PLUGINS_ARGUMENT = "--prepare-installer-bundled-plugins"
+_INSTALLER_BUNDLED_PLUGINS_RECEIPT = "MICROCLAW_INSTALLER_BUNDLED_PLUGINS "
 
 MIRRORS = {
     MIRROR_OFFICIAL: {
@@ -2384,6 +2393,15 @@ class WindowsSetup:
                 raise ValueError(
                     "The prepared native-state WeChat payload changed during migration"
                 )
+            if not self._bundled_plugins_match(
+                DEFAULT_DESKTOP_DIR / "resources",
+                transaction.state,
+            ):
+                raise ValueError("The prepared bundled plugins changed during migration")
+            self._verify_no_stale_bundled_plugin_load_paths(
+                DEFAULT_DESKTOP_DIR / "resources",
+                transaction.state,
+            )
             if transaction.data.get("weixinNativeMigration"):
                 verified = self._run_weixin_native_migration(
                     transaction,
@@ -4552,6 +4570,9 @@ class WindowsSetup:
         )
         try:
             prepare_weixin = self.use_bundled_runtime
+            prepare_bundled_plugins = self.use_bundled_runtime
+            expected_todo_fingerprint = None
+            expected_todo_dir_name = None
             if prepare_weixin:
                 bundled_weixin = resources / "openclaw-weixin"
                 metadata = json.loads((bundled_weixin / "package.json").read_text(encoding="utf-8"))
@@ -4570,6 +4591,14 @@ class WindowsSetup:
                     if current_metadata.get("name") != "@tencent-weixin/openclaw-weixin":
                         raise ValueError("Managed plugin identity differs: openclaw-weixin")
                 self._bundled_upgrade.replace("plugin", "openclaw-weixin", None)
+            if prepare_bundled_plugins:
+                if self._bundled_upgrade is None:
+                    raise ValueError("Bundled plugin preparation requires an active upgrade")
+                expected_todo_fingerprint = self._verify_todo_plugin_source(
+                    resources / _TODO_PLUGIN_ID
+                )
+                expected_todo_dir_name = f"{_TODO_PLUGIN_ID}-{expected_todo_fingerprint}"
+                self._bundled_upgrade.replace("bundled-plugin", expected_todo_dir_name, None)
             with timing.phase("preparation-total", summary=True):
                 with timing.phase("environment-preparation"):
                     environment = self._get_env()
@@ -4581,7 +4610,12 @@ class WindowsSetup:
                     try:
                         result = self._run(
                             [str(executable), "--prepare-installer-runtime"]
-                            + (["--prepare-installer-weixin"] if prepare_weixin else []),
+                            + (["--prepare-installer-weixin"] if prepare_weixin else [])
+                            + (
+                                [_INSTALLER_BUNDLED_PLUGINS_ARGUMENT]
+                                if prepare_bundled_plugins
+                                else []
+                            ),
                             env=environment,
                             capture_output=True,
                             text=True,
@@ -4630,6 +4664,35 @@ class WindowsSetup:
                             raise ValueError(
                                 "The desktop did not confirm the native-state WeChat bundle"
                             )
+                    if prepare_bundled_plugins:
+                        plugin_receipts = [
+                            json.loads(line[len(_INSTALLER_BUNDLED_PLUGINS_RECEIPT) :])
+                            for line in result.stdout.splitlines()
+                            if line.startswith(_INSTALLER_BUNDLED_PLUGINS_RECEIPT)
+                        ]
+                        if len(plugin_receipts) != 1 or not isinstance(plugin_receipts[0], dict):
+                            raise ValueError(
+                                "The desktop did not confirm bundled plugin preparation"
+                            )
+                        todo_receipt = plugin_receipts[0].get("microclawTodos")
+                        expected_todo_root = (
+                            self._bundled_upgrade.state / "bundled-plugins" / expected_todo_dir_name
+                        )
+                        if (
+                            not isinstance(todo_receipt, dict)
+                            or todo_receipt.get("id") != _TODO_PLUGIN_ID
+                            or todo_receipt.get("hostVersion") != OPENCLAW_TARGET_VERSION
+                            or todo_receipt.get("fingerprint") != expected_todo_fingerprint
+                            or not isinstance(todo_receipt.get("runtimeRoot"), str)
+                            or Path(todo_receipt["runtimeRoot"]).resolve()
+                            != expected_todo_root.resolve()
+                            or not self._bundled_plugins_match(
+                                resources, self._bundled_upgrade.state
+                            )
+                        ):
+                            raise ValueError(
+                                "The desktop did not confirm the prepared bundled plugins"
+                            )
                     runtime_root = Path(receipts[0]["runtimeRoot"])
                     appdata = Path(
                         os.environ.get("APPDATA", str(Path.home() / "AppData" / "Roaming"))
@@ -4649,6 +4712,11 @@ class WindowsSetup:
                         or package.get("version") != OPENCLAW_TARGET_VERSION
                     ):
                         raise ValueError("The prepared OpenClaw runtime is incomplete")
+                    if prepare_bundled_plugins:
+                        self._sync_bundled_plugin_load_paths(
+                            self._bundled_upgrade.state,
+                            expected_todo_root,
+                        )
                     self._desktop_runtime_root = runtime_root
         except (
             OSError,
@@ -4881,6 +4949,185 @@ class WindowsSetup:
         except OSError as error:
             self.log.info(f"  插件完整性检查失败，将重新安装: {error}")
             return False
+
+    @classmethod
+    def _verify_todo_plugin_source(cls, source: Path) -> str:
+        plain_path(source)
+        if not source.is_dir():
+            raise ValueError("Invalid Todo plugin bundle")
+        digest = hashlib.sha256()
+        raw_files: dict[str, bytes] = {}
+        for name in _TODO_PLUGIN_ASSETS:
+            file_path = source / name
+            meta = file_path.lstat()
+            if (
+                not stat.S_ISREG(meta.st_mode)
+                or file_path.is_symlink()
+                or meta.st_nlink != 1
+                or meta.st_size > _TODO_PLUGIN_MAX_FILE_BYTES
+            ):
+                raise ValueError("Invalid Todo bundle file")
+            data = file_path.read_bytes()
+            raw_files[name] = data
+            digest.update(name.encode("utf-8"))
+            digest.update(data)
+        plugin = json.loads(raw_files["package.json"].decode("utf-8"))
+        manifest = json.loads(raw_files["openclaw.plugin.json"].decode("utf-8"))
+        extensions = (
+            plugin.get("openclaw", {}).get("extensions") if isinstance(plugin, dict) else None
+        )
+        if (
+            not isinstance(plugin, dict)
+            or not isinstance(manifest, dict)
+            or plugin.get("name") != _TODO_PLUGIN_PACKAGE
+            or plugin.get("peerDependencies", {}).get("openclaw") != OPENCLAW_TARGET_VERSION
+            or manifest.get("id") != _TODO_PLUGIN_ID
+            or not isinstance(extensions, list)
+            or not extensions
+            or extensions[0] != "./index.mjs"
+        ):
+            raise ValueError(
+                "The installer requires a reviewed Todo plugin bundle for the target OpenClaw"
+            )
+        return digest.hexdigest()
+
+    def _bundled_plugins_match(self, resources: Path, state_dir: Path) -> bool:
+        try:
+            todo_source = resources / _TODO_PLUGIN_ID
+            expected_todo_fp = self._verify_todo_plugin_source(todo_source)
+            installed_todo = state_dir / "bundled-plugins" / f"{_TODO_PLUGIN_ID}-{expected_todo_fp}"
+            plain_path(installed_todo)
+            if not installed_todo.is_dir():
+                return False
+            if sorted(os.listdir(installed_todo)) != sorted(_TODO_PLUGIN_ASSETS):
+                return False
+            for name in _TODO_PLUGIN_ASSETS:
+                file_path = installed_todo / name
+                meta = file_path.lstat()
+                if (
+                    not stat.S_ISREG(meta.st_mode)
+                    or file_path.is_symlink()
+                    or meta.st_nlink != 1
+                    or file_path.read_bytes() != (todo_source / name).read_bytes()
+                ):
+                    return False
+            return True
+        except (OSError, ValueError, KeyError, TypeError) as error:
+            self.log.info(f"  内置插件完整性检查失败: {error}")
+            return False
+
+    def _sync_bundled_plugin_load_paths(
+        self,
+        state_dir: Path,
+        todo_root: Path,
+    ) -> bool:
+        config_path = state_dir / "openclaw.json"
+        if not config_path.exists():
+            return False
+        config = json.loads(config_path.read_text(encoding="utf-8"))
+        if not isinstance(config, dict):
+            raise ValueError("Cannot update OpenClaw configuration: root must be an object")
+        plugins = config.get("plugins")
+        if plugins is None:
+            return False
+        if not isinstance(plugins, dict):
+            raise ValueError("plugins must be an object")
+        entries = plugins.get("entries")
+        if entries is not None and not isinstance(entries, dict):
+            raise ValueError("plugins.entries must be an object")
+        allow = plugins.get("allow")
+        if allow is not None and not isinstance(allow, list):
+            raise ValueError("plugins.allow must be a list")
+        deny = plugins.get("deny", [])
+        if not isinstance(deny, list):
+            raise ValueError("plugins.deny must be a list")
+        load_cfg = plugins.get("load")
+        if load_cfg is not None and not isinstance(load_cfg, dict):
+            raise ValueError("plugins.load must be an object")
+        existing_paths = load_cfg.get("paths") if isinstance(load_cfg, dict) else None
+        if existing_paths is not None and (
+            not isinstance(existing_paths, list)
+            or any(not isinstance(item, str) for item in existing_paths)
+        ):
+            raise ValueError("plugins.load.paths must be a list of strings")
+
+        bundled_parent_norm = os.path.normcase(
+            os.path.normpath(os.path.abspath(str(state_dir / "bundled-plugins")))
+        )
+        todo_target = str(todo_root)
+
+        def is_managed_todo_path(candidate: str) -> bool:
+            if not (os.path.isabs(candidate) or ntpath.isabs(candidate)):
+                return False
+            normalized = os.path.normpath(os.path.abspath(candidate))
+            parent, base = os.path.split(normalized)
+            return (
+                os.path.normcase(parent) == bundled_parent_norm
+                and _TODO_PLUGIN_DIR_RE.fullmatch(base) is not None
+            )
+
+        updated_paths: list[str] = []
+        seen_todo = False
+        for item in existing_paths or []:
+            if is_managed_todo_path(item):
+                if not seen_todo:
+                    updated_paths.append(todo_target)
+                    seen_todo = True
+            else:
+                updated_paths.append(item)
+
+        def is_explicitly_enabled(plugin_id: str) -> bool:
+            if plugins.get("enabled") is False or plugin_id in deny:
+                return False
+            if isinstance(allow, list) and plugin_id not in allow:
+                return False
+            if not isinstance(entries, dict):
+                return False
+            entry = entries.get(plugin_id)
+            return isinstance(entry, dict) and entry.get("enabled") is True
+
+        if is_explicitly_enabled(_TODO_PLUGIN_ID) and not seen_todo:
+            updated_paths.append(todo_target)
+            seen_todo = True
+
+        if existing_paths is None and not updated_paths:
+            return False
+        if existing_paths == updated_paths:
+            return False
+        plugins.setdefault("load", {})["paths"] = updated_paths
+        _atomic_json_write(config_path, config)
+        self.log.info("  Updated bundled plugin load paths for target OpenClaw runtime")
+        return True
+
+    def _verify_no_stale_bundled_plugin_load_paths(self, resources: Path, state_dir: Path) -> None:
+        config_path = state_dir / "openclaw.json"
+        if not config_path.exists():
+            return
+        config = json.loads(config_path.read_text(encoding="utf-8"))
+        if not isinstance(config, dict):
+            return
+        paths = config.get("plugins", {}).get("load", {}).get("paths")
+        if not isinstance(paths, list):
+            return
+        expected_todo_dir = (
+            f"{_TODO_PLUGIN_ID}-{self._verify_todo_plugin_source(resources / _TODO_PLUGIN_ID)}"
+        )
+        bundled_parent_norm = os.path.normcase(
+            os.path.normpath(os.path.abspath(str(state_dir / "bundled-plugins")))
+        )
+        for item in paths:
+            if not isinstance(item, str) or not (os.path.isabs(item) or ntpath.isabs(item)):
+                continue
+            normalized = os.path.normpath(os.path.abspath(item))
+            parent, base = os.path.split(normalized)
+            if (
+                os.path.normcase(parent) == bundled_parent_norm
+                and _TODO_PLUGIN_DIR_RE.fullmatch(base) is not None
+                and base != expected_todo_dir
+            ):
+                raise ValueError(
+                    "OpenClaw configuration still references an outdated bundled Todo plugin"
+                )
 
     @staticmethod
     def _read_weixin_plugin_policy(state_dir: Path) -> WeixinPluginPolicy | None:

@@ -203,6 +203,13 @@ class BundledUpgrade:
         elif kind == "plugin" and name == "openclaw-weixin":
             live = self.state / "extensions" / name
             previous = self.backup_dir / "plugins" / name
+        elif (
+            kind == "bundled-plugin"
+            and isinstance(name, str)
+            and re.fullmatch(r"microclaw-todos-[a-f0-9]{64}", name) is not None
+        ):
+            live = self.state / "bundled-plugins" / name
+            previous = self.backup_dir / "bundled-plugins" / name
         elif kind == "plugin-peer" and name in {"openclaw-weixin", "llama-cpp"}:
             live = self.state / "extensions" / name / "node_modules" / "openclaw"
             previous = self.backup_dir / "plugin-peers" / name
