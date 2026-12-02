@@ -8,6 +8,15 @@ export const BACKUP_SCOPE = "microclaw-lightweight-v1";
 const SNAPSHOT_CONTRACTS = {
   "2026.10.5": "10fafe010bd0f652d6724c42336019f4523dfee2c4c758592837f66e30a76318",
   "2026.10.10": "f34479b2349d5462d1d649593d3202db9f713b5bad739b88725a6f9bf449966d",
+  "2026.11.13": "a7088bd4e190766a4972989d8f798c624bcab1db40211455e9fc5f4420a66ff6",
+};
+const SNAPSHOT_DEPENDENCIES = {
+  "2026.11.13": {
+    "backup-shared-CVcoDGTC.mjs":
+      "3ff759919dccbe38fb2ca1c7850b7564e21065a20c0e6aa0de25b8983e2c8c59",
+    "backup-config-capture-CXz3HMQ-.mjs":
+      "c05b03380ede4ae207388a325fd0fdfe7910e5ba2337c8105ef4e0fbe66b8b55",
+  },
 };
 const STATE_PATHS = [
   "openclaw.json",
@@ -19,6 +28,7 @@ const STATE_PATHS = [
   "devices",
   "credentials",
   "openclaw-weixin",
+  "microclaw-todos",
   "media",
   "skills",
   "hooks",
@@ -68,6 +78,16 @@ export async function loadSnapshotAdapter(packageDir) {
       "Unreviewed OpenClaw snapshot version; use a reviewed installer or a manual full backup.",
     );
   const directory = path.join(packageDir, "dist");
+  for (const [module, digest] of Object.entries(SNAPSHOT_DEPENDENCIES[metadata.version] ?? {})) {
+    if (
+      createHash("sha256")
+        .update(await fs.readFile(path.join(directory, module)))
+        .digest("hex") !== digest
+    )
+      throw new Error(
+        "OpenClaw snapshot dependency checksum changed; no runtime replacement is allowed.",
+      );
+  }
   for (const name of (await fs.readdir(directory)).filter((name) =>
     /^backup-create-[\w-]+\.mjs$/.test(name),
   )) {
@@ -166,11 +186,18 @@ export async function createLightweightPlan(
     }
     // Managed connector credentials live in the Desktop's connectors directory;
     // Copilot authentication is included by OpenClaw's credential/auth snapshots.
+    // Browser is materialized as a bundled plugin by 11.13 Doctor. Its settings
+    // are in config/SQLite; browser profiles stay excluded and untouched, as
+    // before externalization. Parallel also persists settings/credentials via
+    // the already captured config and native stores, not private file roots.
     const knownPlugins = new Set([
       "openclaw-weixin",
       "llama-cpp",
       "connector-catalog",
+      "microclaw-todos",
       "github-copilot",
+      "browser",
+      "parallel",
     ]);
     const declaredPlugins = new Set(
       plan.resources.regenerableRoots

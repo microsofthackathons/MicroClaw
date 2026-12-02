@@ -100,6 +100,28 @@ async function run() {
   return JSON.parse(await fs.readFile(output, "utf8"));
 }
 
+test("reviewed browser and Parallel policies preserve settings without archiving browser profiles", async () => {
+  await write(
+    path.join(state, "openclaw.json"),
+    JSON.stringify({
+      plugins: { entries: { browser: { enabled: true }, parallel: { enabled: true } } },
+    }),
+  );
+  const profile = path.join(state, "browser/profile/cache");
+  await write(profile, "untouched browser data");
+  const plan = await run();
+  assert.ok(plan.entries.some((entry) => entry.sourcePath === path.join(state, "openclaw.json")));
+  assert.ok(!plan.entries.some((entry) => entry.sourcePath === profile));
+  assert.equal(await fs.readFile(profile, "utf8"), "untouched browser data");
+  await write(
+    path.join(state, "openclaw.json"),
+    JSON.stringify({
+      plugins: { entries: { browser: { enabled: true }, unreviewed: { enabled: true } } },
+    }),
+  );
+  await assert.rejects(run, /unreviewed needs a declared backup policy/);
+});
+
 test("whitelist protects user files, external workspaces, credentials, cold sessions and desktop identity", async () => {
   const included = [
     "credentials/channel.json",

@@ -2346,8 +2346,9 @@ class WindowsSetup:
             if not self._gateway_is_stopped_for_upgrade():
                 return False
             transaction.save("validating", validated=False)
-            # Configuration parsing/compatibility runs against the exact runtime,
-            # without invoking Doctor or launching the desktop UI.
+            # Cross-version legacy keys must be migrated before the target's
+            # strict config validator can accept them. A recovery point already
+            # exists in this transaction; new/same-version installs skip Doctor.
             command = self._find_openclaw_cmd()
             env = self._get_env()
             env.update(self._load_openclaw_state_env(transaction.state))
@@ -2361,6 +2362,11 @@ class WindowsSetup:
             )
             env.pop("NODE_COMPILE_CACHE", None)
             env.pop("NODE_OPTIONS", None)
+            if (
+                transaction.data["sourceVersion"]
+                and transaction.data["sourceVersion"] != OPENCLAW_TARGET_VERSION
+            ):
+                self._validate_bundled_migration(transaction, installed, env)
             checked = self._run(
                 command + ["config", "validate"],
                 env=env,
@@ -2372,11 +2378,6 @@ class WindowsSetup:
             )
             if checked.returncode != 0:
                 raise ValueError("The bundled runtime rejected the installed configuration")
-            if (
-                transaction.data["sourceVersion"]
-                and transaction.data["sourceVersion"] != OPENCLAW_TARGET_VERSION
-            ):
-                self._validate_bundled_migration(transaction, installed, env)
             transaction.save("validating", validated=True)
             self.log.success(
                 "Bundled runtime and configuration verified; no global core npm install was required"
@@ -2439,7 +2440,8 @@ class WindowsSetup:
         config = json.loads((transaction.state / "openclaw.json").read_text(encoding="utf-8"))
         config["cron"] = {**config.get("cron", {}), "enabled": False}
         config["hooks"] = {**config.get("hooks", {}), "enabled": False}
-        config.setdefault("agents", {}).setdefault("defaults", {})["heartbeat"] = {"every": "0m"}
+        # 11.13 migrates heartbeat configuration into automations. Cron is already
+        # disabled above; reintroducing the retired key would reject startup.
         config["channels"] = {}
         with socket.socket() as listener:
             listener.bind(("127.0.0.1", 0))
@@ -4037,7 +4039,8 @@ class WindowsSetup:
 
         # Load existing config if present (preserve user's other settings)
         existing = {}
-        if config_path.exists():
+        new_configuration = not config_path.exists()
+        if not new_configuration:
             try:
                 existing = json.loads(config_path.read_text(encoding="utf-8"))
             except (OSError, ValueError) as error:
@@ -4046,6 +4049,10 @@ class WindowsSetup:
             if not isinstance(existing, dict):
                 self.log.error("Cannot update OpenClaw configuration: root must be an object")
                 return False
+        if new_configuration:
+            # A new 11.13 policy is already authored for the externalized plugin.
+            # Existing policies must go through Doctor, never be marked migrated here.
+            existing["meta"] = {"migrations": {"skillWorkshopPlugin": True}}
 
         # ── Migrate legacy keys ──
         migrated = []

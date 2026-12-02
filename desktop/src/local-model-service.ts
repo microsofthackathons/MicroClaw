@@ -199,7 +199,7 @@ export function validateLocalModelUrl(value: unknown): string {
 }
 
 export function supportsLocalModelVersion(version: string | null, minimumPatch = 3): boolean {
-  if (/^2026\.10\.(?:5|10)(?:\+[a-zA-Z0-9.-]+)?$/.test(version ?? "")) return true;
+  if (/^2026\.(?:10\.(?:5|10)|11\.13)(?:\+[a-zA-Z0-9.-]+)?$/.test(version ?? "")) return true;
   const match = /^2026\.9\.(\d+)(?:\+[a-zA-Z0-9.-]+)?$/.exec(version ?? "");
   return Boolean(match && Number(match[1]) >= minimumPatch);
 }
@@ -212,7 +212,7 @@ export function supportsLocalModelGatewayVersion(version: string | null): boolea
 }
 
 function providerVersionForGateway(version: string | null): string {
-  return /^2026\.10\.(?:5|10)(?:\+[a-zA-Z0-9.-]+)?$/.test(version ?? "")
+  return /^2026\.(?:10\.(?:5|10)|11\.13)(?:\+[a-zA-Z0-9.-]+)?$/.test(version ?? "")
     ? LOCAL_MODEL_PLUGIN_VERSION
     : "2026.9.3";
 }
@@ -415,7 +415,7 @@ export class LocalModelService {
     const pluginVersion = providerVersionForGateway(gateway.serverVersion);
     if (!versionSupported) {
       blockers.push(
-        "Local setup requires OpenClaw 2026.10.5, 2026.10.3, 2026.10.2 or a supported 2026.9.3+ (2026.9.x) Gateway",
+        "Local setup requires OpenClaw 2026.11.13, 2026.10.10, 2026.10.5, 2026.10.3, 2026.10.2 or a supported 2026.9.3+ (2026.9.x) Gateway",
       );
     }
     const missing = METHODS.filter((method) => !gateway.methods.includes(method));

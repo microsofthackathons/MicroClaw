@@ -146,6 +146,30 @@ class BundledInstallerTests(unittest.TestCase):
         self.assertFalse(self.setup.write_config())
         self.assertEqual(config.read_text(), "malformed-user-config")
 
+    def test_cross_version_doctor_precedes_strict_target_config_validation(self):
+        self.assertTrue(self.setup.prepare_openclaw_upgrade())
+        self.assertTrue(self.setup.install_desktop_client())
+        tx = self.setup._bundled_upgrade
+        tx.data["sourceVersion"] = "2026.10.10"
+        order = []
+
+        def validate(command, **_kwargs):
+            self.assertEqual(command[-2:], ["config", "validate"])
+            self.assertEqual(order, ["migrated"])
+            order.append("validated")
+            return SimpleNamespace(returncode=0, stdout="valid", stderr="")
+
+        with (
+            patch.object(
+                self.setup,
+                "_validate_bundled_migration",
+                side_effect=lambda *_: order.append("migrated"),
+            ),
+            patch.object(self.setup, "_run", side_effect=validate),
+        ):
+            self.assertTrue(self.setup.begin_openclaw_upgrade_validation())
+        self.assertEqual(order, ["migrated", "validated"])
+
     def test_manifest_digest_mismatch_cannot_publish_the_desktop(self):
         self.setup._bundled_install_manifest = {"desktopArchiveSha256": "0" * 64}
         self.assertTrue(self.setup.prepare_openclaw_upgrade())

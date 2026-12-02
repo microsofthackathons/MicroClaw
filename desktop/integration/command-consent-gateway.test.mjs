@@ -156,6 +156,8 @@ describe.skipIf(
     const livePolicy = await host.initializeLivePolicy(proof, options);
     const config = applyWindowsNodeCommandPolicy(
       {
+        meta: { migrations: { skillWorkshopPlugin: true } },
+        cron: { enabled: false },
         gateway: {
           mode: "local",
           bind: "loopback",
@@ -169,7 +171,7 @@ describe.skipIf(
           },
         },
         agents: {
-          defaults: { workspace: path.join(root, "workspace"), heartbeat: { every: "0m" } },
+          defaults: { workspace: path.join(root, "workspace") },
           entries: { main: {} },
         },
         ...(process.env.MICROCLAW_GATEWAY_E2E_BROWSER_ONLY === "1"
@@ -231,7 +233,7 @@ describe.skipIf(
     const environment = Object.fromEntries(
       Object.entries(process.env).filter(
         ([key]) =>
-          !/TOKEN|KEY|SECRET|PASSWORD|CREDENTIAL|^MICROCLAW_|^OPENCLAW_|^NODE_OPTIONS$|^ELECTRON_/i.test(
+          !/TOKEN|KEY|SECRET|PASSWORD|CREDENTIAL|^MICROCLAW_|^OPENCLAW_|^NODE_OPTIONS$|^NODE_ENV$|^VITEST|^ELECTRON_/i.test(
             key,
           ),
       ),

@@ -71,6 +71,8 @@ extraResources:
     to: github-copilot-auth-worker.js
   - from: src/openclaw-approval-replay-compat.mjs
     to: openclaw-approval-replay-compat.mjs
+  - from: src/openclaw-11-13-compat.mjs
+    to: openclaw-11-13-compat.mjs
   - from: src/openclaw-approval-display-compat.mjs
     to: openclaw-approval-display-compat.mjs
   - from: src/openclaw-system-agent-input-compat.mjs

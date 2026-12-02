@@ -206,6 +206,7 @@ class RealOpenClawLightweightBackupTests(unittest.TestCase):
             "_internal/old-installer.zip",
             "logs/runtime.log",
             "credentials/account.json",
+            "microclaw-todos/todos.json",
             "agents/main/sessions/cold.zst",
             "media/attachment.png",
         ):
@@ -285,6 +286,7 @@ class RealOpenClawLightweightBackupTests(unittest.TestCase):
             self.assertEqual((self.state / relative).read_bytes(), b"fixture bytes")
         self.assertIn(workspace / "USER.md", sources)
         self.assertIn(self.state / "credentials/account.json", sources)
+        self.assertIn(self.state / "microclaw-todos/todos.json", sources)
         self.assertIn(self.state / "media/attachment.png", sources)
         self.assertIn(self.state / "agents/main/sessions/cold.zst", sources)
         create_lightweight_archive(

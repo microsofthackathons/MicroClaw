@@ -41,6 +41,12 @@ export async function startupFailed(filename) {
     try {
       const event = JSON.parse(line);
       if (event.event === "startup-outcome") return event.status === "failed";
+      if (
+        event.event === "gateway-security-stop-requested" &&
+        typeof event.reason === "string" &&
+        event.reason.startsWith("Automatic readiness failed:")
+      )
+        return true;
     } catch {
       /* A concurrent writer may not have finished its last line. */
     }
@@ -118,6 +124,9 @@ export async function createProfile(root, config, baseEnvironment = process.env,
   const gatewayPort = await port();
   const model = modelSettings(config.model, options);
   const appConfig = {
+    // Fresh 11.13 profiles already have their explicit plugin policy; skip legacy migration.
+    meta: { migrations: { skillWorkshopPlugin: true } },
+    cron: { enabled: false },
     gateway: {
       mode: "local",
       bind: "loopback",
@@ -128,7 +137,6 @@ export async function createProfile(root, config, baseEnvironment = process.env,
       defaults: {
         workspace: path.join(root, "state/workspace"),
         model: { primary: model.primary },
-        heartbeat: { every: "0m" },
       },
     },
     ...(model.models ? { models: model.models } : {}),

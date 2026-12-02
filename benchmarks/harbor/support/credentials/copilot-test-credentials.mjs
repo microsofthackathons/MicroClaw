@@ -1,6 +1,7 @@
 import fs from "node:fs/promises";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
+import { exportsNamed, isReviewedCredentialRuntime } from "./reviewed-runtimes.mjs";
 
 const PROVIDER = "github-copilot";
 
@@ -87,7 +88,7 @@ async function main() {
     throw new Error("Expected operation and absolute package/state directories.");
   }
   const metadata = JSON.parse(await fs.readFile(path.join(packageDir, "package.json"), "utf8"));
-  if (metadata.name !== "openclaw" || metadata.version !== "2026.10.10") {
+  if (!isReviewedCredentialRuntime(metadata)) {
     throw new Error("Review the credential adapter before using another OpenClaw version.");
   }
   process.env.OPENCLAW_STATE_DIR = stateDir;
@@ -98,9 +99,10 @@ async function main() {
   )) {
     const source = await fs.readFile(path.join(dist, name), "utf8");
     if (
-      source.includes("export {") &&
-      source.includes("loadAuthProfileStoreWithoutExternalProfilesAsync") &&
-      source.includes("upsertAuthProfileAsync")
+      exportsNamed(source, [
+        "loadAuthProfileStoreWithoutExternalProfilesAsync",
+        "upsertAuthProfileAsync",
+      ])
     )
       candidates.push(name);
   }
@@ -150,9 +152,10 @@ async function main() {
   )) {
     const source = await fs.readFile(path.join(dist, name), "utf8");
     if (
-      source.includes(
-        "export { persistProviderAuthProfileBatch, persistProviderAuthProfilesAfterLogin,",
-      )
+      exportsNamed(source, [
+        "persistProviderAuthProfileBatch",
+        "persistProviderAuthProfilesAfterLogin",
+      ])
     ) {
       persistenceEntries.push(name);
     }

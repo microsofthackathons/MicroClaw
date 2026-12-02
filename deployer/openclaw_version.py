@@ -7,7 +7,7 @@ import re
 import sys
 from pathlib import Path
 
-OPENCLAW_TARGET_VERSION = "2026.10.10"
+OPENCLAW_TARGET_VERSION = "2026.11.13"
 
 
 def packaged_openclaw_version(manifest_path: Path) -> str:

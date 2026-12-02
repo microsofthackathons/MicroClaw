@@ -394,6 +394,7 @@ describe("privacy-safe approval context diagnostics", () => {
 
 const publishedPackage = process.env.MICROCLAW_OPENCLAW_TEST_PACKAGE_DIR;
 describe.skipIf(!publishedPackage)("real pinned exec diagnostic boundaries", () => {
+  let patchSource: (source: string) => string;
   let original: ts.SourceFile;
   let patched: ts.SourceFile;
 
@@ -407,6 +408,7 @@ describe.skipIf(!publishedPackage)("real pinned exec diagnostic boundaries", () 
     );
     if (!bashTools) throw new Error("Missing pinned bash-tools module");
     const source = bashTools.original.toString("utf8");
+    patchSource = bashTools.patch;
     original = ts.createSourceFile(
       "original.mjs",
       source,
@@ -416,7 +418,7 @@ describe.skipIf(!publishedPackage)("real pinned exec diagnostic boundaries", () 
     );
     patched = ts.createSourceFile(
       "patched.mjs",
-      compat.patchPinnedOpenClawBashTools(source),
+      bashTools.patch(source),
       ts.ScriptTarget.ESNext,
       true,
       ts.ScriptKind.JS,
@@ -467,8 +469,20 @@ describe.skipIf(!publishedPackage)("real pinned exec diagnostic boundaries", () 
         clampWithDefault: (_value: unknown, fallback: number) => fallback,
         readEnvInt: () => undefined,
         resolveExecDefaultTimeoutSec: () => 60,
+        MAX_EXEC_YIELD_MS: 300000,
+        resolveExecTimeoutDefaults: () => [60, 60],
+        _usingCtx: () => ({
+          u: (value: unknown) => value,
+          e: undefined as unknown,
+          d() {
+            if (this.e) throw this.e;
+          },
+        }),
+        assertDurableExecAvailable: vi.fn(),
+        reserveServiceSlot: () => undefined,
+        resolveExecHost: () => "node",
         normalizePathPrepend: () => [],
-        resolveExecSafeBinRuntimePolicy: () => ({
+        resolveExecSafeBinRuntimePolicy: async () => ({
           unprofiledSafeBins: [],
           unprofiledInterpreterSafeBins: [],
         }),
@@ -562,6 +576,7 @@ describe.skipIf(!publishedPackage)("real pinned exec diagnostic boundaries", () 
           crypto,
           console: { info },
           process: { env: { MICROCLAW_WINDOWS_NODE_MXC_APPROVAL_COMPAT: gate } },
+          captureAgentToolSourceExecutionGuard: () => () => undefined,
           resolveNodeExecutionTarget: vi.fn().mockResolvedValue(target),
           resolveExecHostApprovalContext: vi.fn().mockResolvedValue({
             hostSecurity: "allowlist",
@@ -625,20 +640,25 @@ describe.skipIf(!publishedPackage)("real pinned exec diagnostic boundaries", () 
 
   it("applies deterministically once and rejects double application or duplicated/drifted anchors", () => {
     const input = original.text;
-    const result = compat.patchPinnedOpenClawBashTools(input);
-    expect(compat.patchPinnedOpenClawBashTools(input)).toBe(result);
+    const result = patchSource(input);
+    expect(patchSource(input)).toBe(result);
     expect(result.match(/function logMicroclawMxcApprovalContext\(/g)).toHaveLength(1);
-    expect(() => compat.patchPinnedOpenClawBashTools(result)).toThrow(/did not match exactly once/);
+    expect(() => patchSource(result)).toThrow(/did not match exactly once/);
     for (const anchor of [
-      compat.PINNED_BASH_TOOLS_HOST_SELECTION_SOURCE,
-      compat.PINNED_BASH_TOOLS_PREPARED_SOURCE,
+      ...(original.text.includes("const G=resolveExecHost(j,e);")
+        ? [
+            "const G=resolveExecHost(j,e);",
+            "const o=await prepareNodeSystemRun({request:{...e,security:r,ask:i},target:n});const s=await analyzeNodeApprovalRequirement(",
+          ]
+        : [
+            compat.PINNED_BASH_TOOLS_HOST_SELECTION_SOURCE,
+            compat.PINNED_BASH_TOOLS_PREPARED_SOURCE,
+          ]),
     ]) {
-      expect(() => compat.patchPinnedOpenClawBashTools(`${input}\n${anchor}`)).toThrow(
+      expect(() => patchSource(`${input}\n${anchor}`)).toThrow(/did not match exactly once/);
+      expect(() => patchSource(input.replace(anchor, "/* unsupported anchor */"))).toThrow(
         /did not match exactly once/,
       );
-      expect(() =>
-        compat.patchPinnedOpenClawBashTools(input.replace(anchor, "/* unsupported anchor */")),
-      ).toThrow(/did not match exactly once/);
     }
   });
 });

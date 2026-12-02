@@ -1,3 +1,4 @@
+import { getGatewayProcessStdio } from "./gateway-lifecycle";
 import { spawn } from "node:child_process";
 import { createHash, generateKeyPairSync, randomUUID } from "node:crypto";
 import { once } from "node:events";
@@ -70,6 +71,8 @@ describe.skipIf(
     fs.writeFileSync(
       configPath,
       JSON.stringify({
+        meta: { migrations: { skillWorkshopPlugin: true } },
+        cron: { enabled: false },
         gateway: { mode: "local", bind: "loopback", port, auth: { mode: "token", token } },
         logging: { file: path.join(root, "gateway.log") },
         agents: {
@@ -77,7 +80,7 @@ describe.skipIf(
           entries: { main: {}, writer: { model: "qwen/model-a" } },
           defaults: {
             workspace: path.join(root, "workspace"),
-            heartbeat: { every: "0m" },
+
             model: { primary: "qwen/model-a", fallbacks: ["qwen/model-a"] },
             models: { "qwen/model-a": { alias: "keep" } },
             modelPolicy: { allow: ["qwen/*", "minimax/*", "llama-cpp/*"] },
@@ -101,7 +104,7 @@ describe.skipIf(
     const env: NodeJS.ProcessEnv = Object.fromEntries(
       Object.entries(process.env).filter(
         ([key]) =>
-          !/TOKEN|KEY|SECRET|PASSWORD|CREDENTIAL|^MICROCLAW_|^OPENCLAW_|^NODE_OPTIONS$|^ELECTRON_/i.test(
+          !/TOKEN|KEY|SECRET|PASSWORD|CREDENTIAL|^MICROCLAW_|^OPENCLAW_|^NODE_OPTIONS$|^NODE_ENV$|^VITEST|^ELECTRON_/i.test(
             key,
           ),
       ),
@@ -132,14 +135,14 @@ describe.skipIf(
         "loopback",
         "--allow-unconfigured",
       ],
-      { cwd: packageDir, env, windowsHide: true, stdio: ["pipe", "pipe", "pipe"] },
+      { cwd: packageDir, env, windowsHide: true, stdio: getGatewayProcessStdio() },
     );
     let output = "";
     const capture = (chunk: Buffer) => {
       output = (output + chunk.toString()).slice(-8000);
     };
-    child.stdout.on("data", capture);
-    child.stderr.on("data", capture);
+    child.stdout!.on("data", capture);
+    child.stderr!.on("data", capture);
     const client = new GatewayClient({ port, token });
     const samples: Array<{
       provider: string;
@@ -150,18 +153,21 @@ describe.skipIf(
       warmup: boolean;
     }> = [];
     try {
-      const deadline = Date.now() + 90_000;
+      const deadline = Date.now() + 180_000;
       while (true) {
         if (child.exitCode !== null) throw new Error(output.replaceAll(token, "[fixture-token]"));
         try {
-          if ((await fetch(`http://127.0.0.1:${port}/healthz`)).ok) break;
+          if ((await fetch(`http://127.0.0.1:${port}/readyz`)).ok) break;
         } catch {}
-        if (Date.now() >= deadline) throw new Error("Gateway startup timed out");
+        if (Date.now() >= deadline)
+          throw new Error(
+            "Gateway startup timed out\n" + output.replaceAll(token, "[fixture-token]"),
+          );
         await delay(250);
       }
       client.start();
       await vi.waitFor(() => expect(client.connected).toBe(true), { timeout: 20_000 });
-      expect(client.serverVersion).toBe("2026.10.10");
+      expect(client.serverVersion).toBe("2026.11.13");
       const readConfig = () => JSON.parse(fs.readFileSync(configPath, "utf8"));
       const catalog = createProviderModelCatalog();
       const generation = client.connectionGeneration;
@@ -274,7 +280,7 @@ describe.skipIf(
       }
     } finally {
       client.stop();
-      child.stdin.end();
+      child.stdin!.end();
       if (child.exitCode === null && child.signalCode === null) {
         const exited = once(child, "exit");
         const timer = setTimeout(() => child.kill(), 15_000);

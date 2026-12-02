@@ -1,7 +1,7 @@
 ﻿# One-click build: desktop app + native MXC resources -> portable zip -> installer exe
 param(
-    [ValidateSet('2026.10.10')]
-    [string]$OpenClawVersion = '2026.10.10',
+    [ValidateSet('2026.11.13')]
+    [string]$OpenClawVersion = '2026.11.13',
     [ValidateSet('zlib', 'lzma')]
     [string]$SetupCompression = 'zlib',
     [ValidateSet('Optimal', 'Fastest', 'NoCompression')]

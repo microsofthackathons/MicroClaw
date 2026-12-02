@@ -6,12 +6,13 @@ import { isAbsolute, join, relative, resolve } from "node:path";
 import process from "node:process";
 import { fileURLToPath } from "node:url";
 import { isMainThread } from "node:worker_threads";
+import { createOpenClaw1113Targets } from "./openclaw-11-13-compat.mjs";
 
 // Keep real-path checks on every load. Windows' native implementation avoids
 // repeatedly walking each path component in JavaScript without caching identity.
 const canonicalPath = process.platform === "win32" ? realpathSync.native : realpathSync;
 
-const EXPECTED_VERSION = "2026.10.10";
+const EXPECTED_VERSION = "2026.11.13";
 const EXPECTED_NODE_GATEWAY_MODULE = "nodes-Cl-Air2F.mjs";
 const EXPECTED_NODE_GATEWAY_SHA256 =
   "b9a4037588bbf8405a6f9149cb85f7750ae58fa777bd1dc675fc8eb857d5a978";
@@ -1710,7 +1711,8 @@ export function validatePinnedOpenClawApprovalPackage(
   const modules = Object.hasOwn(PINNED_RELEASE_MODULES, packageJson.version)
     ? PINNED_RELEASE_MODULES[packageJson.version]
     : null;
-  if (!modules) {
+  const modernRelease = packageJson.version === "2026.11.13";
+  if (!modules && !modernRelease) {
     throw new Error(
       `Windows Node + MXC approval compatibility requires OpenClaw ${EXPECTED_VERSION}; found ${packageJson.version ?? "unknown"}`,
     );
@@ -1720,8 +1722,19 @@ export function validatePinnedOpenClawApprovalPackage(
     const [module, sha256] = modules[name];
     return { module, sha256, patch };
   };
-  const requestedTargets = [];
-  if (capabilities.approval) {
+  const requestedTargets = modernRelease
+    ? createOpenClaw1113Targets(capabilities, {
+        proofHelpers: PATCHED_NODE_GATEWAY_MINT_INSERT_SOURCE.split(
+          "async function sanitizeSystemRunParamsForForwarding",
+        )[0],
+        systemRunSource: PATCHED_SYSTEM_RUN_PLAN_SOURCE,
+        approvalOrigin: buildGatewayApprovalOrigin.toString(),
+        unresolvedHelpers: PATCHED_BASH_TOOLS_FAILURE_REGION_SOURCE,
+        normalizeResponse: normalizeWindowsNodeSystemRunResponse.toString(),
+        describeResponse: describeWindowsNodeSystemRunResponseShape.toString(),
+      })
+    : [];
+  if (!modernRelease && capabilities.approval) {
     requestedTargets.push(
       createTarget("nodeGateway", patchPinnedOpenClawNodeGateway),
       createTarget("nodeInvokePluginPolicy", patchPinnedOpenClawNodeInvokePluginPolicy),
@@ -1732,7 +1745,7 @@ export function validatePinnedOpenClawApprovalPackage(
       createTarget("webTools", attestPinnedOpenClawWebFetchHttpOnly),
     );
   }
-  if (capabilities.cronResume) {
+  if (!modernRelease && capabilities.cronResume) {
     requestedTargets.push(createTarget("cronService", patchPinnedOpenClawCronService));
   }
   return requestedTargets.map((target) => {

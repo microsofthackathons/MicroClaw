@@ -1,6 +1,7 @@
 import { readFileSync, readdirSync } from "node:fs";
 import { join } from "node:path";
 import { runInNewContext } from "node:vm";
+import ts from "typescript";
 import { describe, expect, it, vi } from "vitest";
 import { applyWindowsNodeMxcGatewayPolicy } from "./windows-node-mxc";
 import {
@@ -42,17 +43,19 @@ describe.skipIf(!publishedPackage)("OpenClaw policy acknowledgement delivery con
     );
     expect(files).toHaveLength(1);
     const source = readFileSync(join(dist, files[0]), "utf8");
-    const start = source.indexOf("async function loadRestartSentinelStartupTask(params) {");
-    const end = source.indexOf("\nasync function scheduleRestartSentinelWake(params) {", start);
-    expect(start).toBeGreaterThan(-1);
-    expect(end).toBeGreaterThan(start);
+    const ast = ts.createSourceFile("sentinel.mjs", source, ts.ScriptTarget.Latest, true);
+    const declaration = ast.statements.find(
+      (node) =>
+        ts.isFunctionDeclaration(node) && node.name?.text === "loadRestartSentinelStartupTask",
+    );
+    if (!declaration) throw new Error("Pinned startup sentinel handler missing");
     const clear = vi.fn().mockResolvedValue(current);
     const route = vi.fn(() => {
       throw new Error("explicit notice route");
     });
     const log = { info: vi.fn() };
     // Execute the installed handler with isolated state/delivery dependencies, never the user's DB.
-    const load = runInNewContext(`(${source.slice(start, end)})`, {
+    const load = runInNewContext(`(${declaration.getText(ast)})`, {
       readRestartSentinelStartupSnapshot: async () => ({
         sentinel: {
           revision: "test-revision",
@@ -70,6 +73,7 @@ describe.skipIf(!publishedPackage)("OpenClaw policy acknowledgement delivery con
       isPendingControlPlaneUpdateRestartSentinel: () => false,
       clearRestartSentinelIfRevision: clear,
       getRuntimeConfig: () => ({}),
+      readRuntimeConfig: () => ({}),
       resolveSystemMainSessionTarget: route,
       log,
     }) as (params: unknown) => Promise<{ run: () => Promise<{ status: string }> }>;

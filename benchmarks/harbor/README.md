@@ -65,3 +65,11 @@ Pop-Location
 ```
 
 Task definitions follow Harbor schema 1.4 and explicitly register in `runtime/cases.mjs` and the Windows environment allowlist. Additions must provide their own expected state and verifier; absent implementations are not successful runs.
+
+## OpenClaw 2026.11.13
+
+Use a command-line Node version supported by the target core (`>=24.16.0 <25 || >=26.1.0`). New disposable profiles use the 11.13 configuration contract without the retired heartbeat key and explicitly mark plugin policy migration complete.
+
+The Copilot credential adapter accepts only individually reviewed 2026.10.10 and 2026.11.13 runtimes. The 11.13 adapter resolves public exports in minified modules and uses the native protected auth authority store. Its optional synthetic-token round-trip test is enabled with `MICROCLAW_HARBOR_TEST_OPENCLAW_DIR` pointing to the real package. No real token is printed or placed in a fixture.
+
+Report writes retain the prior file while retrying temporary Windows replacement locks. A definitive MXC startup security stop fails acceptance promptly. See the [11.13 validation record](../../docs/reference/openclaw-2026.11.13-upgrade-validation-2026-12-02.md) for shared-runtime verification and its limits.

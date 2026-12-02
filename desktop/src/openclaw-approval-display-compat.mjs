@@ -14,6 +14,13 @@ export const PINNED_APPROVAL_DISPLAY = {
   operationsModule: "operations-parse-DNMRxP5I.mjs",
   operationsSha256: "7a7838d728d3a0e77f56ecede0fbfa446bc70e153e19e3c1c79d06fd0993c4c3",
 };
+export const PINNED_APPROVAL_DISPLAY_1113 = {
+  version: "2026.11.13",
+  module: "system-agent-CbSMHlpT.mjs",
+  sha256: "5257fb9d1e31af78142b7ac79739cc685e55d28f4d28a181e01d9c6e8b2216a6",
+  operationsModule: "operations-parse-Cg7QWEil.mjs",
+  operationsSha256: "53914d763b95ad6653a3c6a1bcc84ce58ee056e73775eb05ac3d1e09c74cb887",
+};
 let schema;
 try {
   schema = JSON.parse(
@@ -91,6 +98,18 @@ const IMPORT =
 const REQUEST =
   "\t\t\t\tproposalHash: proposal.hash,\n\t\t\t\tallowedDecisions: SYSTEM_AGENT_APPROVAL_DECISIONS,";
 export function patchApprovalDisplaySource(source) {
+  const modernRequest = "proposalHash:r.hash,allowedDecisions:SYSTEM_AGENT_APPROVAL_DECISIONS,";
+  if (source.includes(modernRequest)) {
+    if (source.split(modernRequest).length !== 2)
+      throw new Error("Approval presentation owner no longer matches the pinned contract");
+    return (
+      `import { microclawRedactPath, microclawSensitiveValue } from "./${PINNED_APPROVAL_DISPLAY_1113.operationsModule}";\nconst microclawApprovalDisplaySchema = ${JSON.stringify(schema)};\n${projectApprovalDisplay.toString()}\n` +
+      source.replace(
+        modernRequest,
+        "proposalHash:r.hash,microclawDisplay:projectApprovalDisplay(r.operation,r.hash,microclawApprovalDisplaySchema,microclawRedactPath,microclawSensitiveValue),allowedDecisions:SYSTEM_AGENT_APPROVAL_DECISIONS,",
+      )
+    );
+  }
   for (const marker of [IMPORT, REQUEST])
     if (source.indexOf(marker) < 0 || source.indexOf(marker) !== source.lastIndexOf(marker))
       throw new Error("Approval presentation owner no longer matches the pinned contract");
@@ -113,23 +132,43 @@ export function patchApprovalDisplaySource(source) {
 export function initializeApprovalDisplay(packageDir) {
   if (!schema || !packageDir || !isAbsolute(packageDir)) return false;
   const metadata = JSON.parse(readFileSync(join(packageDir, "package.json"), "utf8"));
-  if (metadata.name !== "openclaw" || metadata.version !== PINNED_APPROVAL_DISPLAY.version)
-    return false;
+  const pin =
+    metadata.version === "2026.11.13" ? PINNED_APPROVAL_DISPLAY_1113 : PINNED_APPROVAL_DISPLAY;
+  if (metadata.name !== "openclaw" || metadata.version !== pin.version) return false;
   const canonical = process.platform === "win32" ? realpathSync.native : realpathSync;
-  const file = canonical(join(packageDir, "dist", PINNED_APPROVAL_DISPLAY.module));
+  const file = canonical(join(packageDir, "dist", pin.module));
   const digest = (source) => createHash("sha256").update(source).digest("hex");
-  if (digest(readFileSync(file)) !== PINNED_APPROVAL_DISPLAY.sha256) return false;
-  if (
-    digest(readFileSync(join(packageDir, "dist", PINNED_APPROVAL_DISPLAY.operationsModule))) !==
-    PINNED_APPROVAL_DISPLAY.operationsSha256
-  )
+  if (digest(readFileSync(file)) !== pin.sha256) return false;
+  if (digest(readFileSync(join(packageDir, "dist", pin.operationsModule))) !== pin.operationsSha256)
     return false;
   registerHooks({
     load(url, context, nextLoad) {
       const result = nextLoad(url, context);
       if (
+        pin.version === "2026.11.13" &&
+        url.startsWith("file:") &&
+        url.includes(pin.operationsModule) &&
+        canonical(fileURLToPath(url)) === canonical(join(packageDir, "dist", pin.operationsModule))
+      ) {
+        const original =
+          typeof result.source === "string"
+            ? result.source
+            : result.source == null
+              ? null
+              : Buffer.from(result.source).toString("utf8");
+        if (original !== null && digest(original) === pin.operationsSha256)
+          return {
+            ...result,
+            source:
+              original +
+              "\nexport { redactSystemAgentConfigPath as microclawRedactPath, isSystemAgentSensitiveConfigValue as microclawSensitiveValue };",
+          };
+        return result;
+      }
+
+      if (
         !url.startsWith("file:") ||
-        !url.includes(PINNED_APPROVAL_DISPLAY.module) ||
+        !url.includes(pin.module) ||
         canonical(fileURLToPath(url)) !== file
       )
         return result;
@@ -138,7 +177,7 @@ export function initializeApprovalDisplay(packageDir) {
         typeof result.source === "string"
           ? result.source
           : Buffer.from(result.source).toString("utf8");
-      if (digest(source) !== PINNED_APPROVAL_DISPLAY.sha256) return result;
+      if (digest(source) !== pin.sha256) return result;
       try {
         return { ...result, source: patchApprovalDisplaySource(source) };
       } catch {

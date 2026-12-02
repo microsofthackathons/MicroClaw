@@ -1,3 +1,4 @@
+import { getGatewayProcessStdio } from "../gateway-lifecycle";
 import { spawn } from "node:child_process";
 import { createHash, generateKeyPairSync, randomUUID } from "node:crypto";
 import { once } from "node:events";
@@ -46,13 +47,14 @@ it.skipIf(!host)(
     await new Promise<void>((resolve) => listener.close(() => resolve()));
     const token = randomUUID();
     const config = {
+      meta: { migrations: { skillWorkshopPlugin: true } },
       gateway: { mode: "local", bind: "loopback", port, auth: { mode: "token", token } },
       logging: { file: path.join(root, "gateway.log") },
       agents: {
         ownership: "explicit",
         defaults: {
           workspace: path.join(root, "workspace"),
-          heartbeat: { every: "0m" },
+
           model: { primary: "fixture/a" },
         },
         entries: { main: {}, specialist: {} },
@@ -96,7 +98,7 @@ it.skipIf(!host)(
     const env = Object.fromEntries(
       Object.entries(process.env).filter(
         ([key]) =>
-          !/TOKEN|KEY|SECRET|PASSWORD|CREDENTIAL|^MICROCLAW_|^OPENCLAW_|^NODE_OPTIONS$|^ELECTRON_/i.test(
+          !/TOKEN|KEY|SECRET|PASSWORD|CREDENTIAL|^MICROCLAW_|^OPENCLAW_|^NODE_OPTIONS$|^NODE_ENV$|^VITEST|^ELECTRON_/i.test(
             key,
           ),
       ),
@@ -127,23 +129,23 @@ it.skipIf(!host)(
         "loopback",
         "--allow-unconfigured",
       ],
-      { cwd: host, env, stdio: ["pipe", "pipe", "pipe"], windowsHide: true },
+      { cwd: host, env, stdio: getGatewayProcessStdio(), windowsHide: true },
     );
     let log = "";
-    gateway.stdout.on("data", (data) => {
+    gateway.stdout!.on("data", (data) => {
       log = (log + data).slice(-20_000);
     });
-    gateway.stderr.on("data", (data) => {
+    gateway.stderr!.on("data", (data) => {
       log = (log + data).slice(-20_000);
     });
     const client = new GatewayClient({ port, token, onDisconnected() {}, onAuthError() {} });
     try {
-      const deadline = Date.now() + 80_000;
+      const deadline = Date.now() + 180_000;
       while (true) {
         if (gateway.exitCode !== null) throw new Error(`Gateway exited: ${log}`);
         try {
           if (
-            (await fetch(`http://127.0.0.1:${port}/healthz`, { signal: AbortSignal.timeout(2000) }))
+            (await fetch(`http://127.0.0.1:${port}/readyz`, { signal: AbortSignal.timeout(2000) }))
               .ok
           )
             break;
@@ -155,7 +157,15 @@ it.skipIf(!host)(
       }
       client.start();
       await vi.waitFor(() => expect(client.connected).toBe(true), { timeout: 25_000 });
-      expect(client.methods).toContain("microclaw.todos.add");
+      if (!client.methods.includes("microclaw.todos.add")) {
+        const inspection = await client.request("plugins.inspect", { pluginId: "microclaw-todos" });
+        throw new Error(
+          `Todo runtime did not register its methods: ${JSON.stringify(inspection)}\n${log.replaceAll(token, "[fixture-token]")}`,
+        );
+      }
+      expect(client.methods, log.replaceAll(token, "[fixture-token]")).toContain(
+        "microclaw.todos.add",
+      );
       // Materialize a main conversation without sending a prompt or calling a model.
       await client.request("sessions.patch", { key: "agent:main:main" });
       const request = {
@@ -227,7 +237,7 @@ it.skipIf(!host)(
       ).rejects.toThrow(/changed/);
     } finally {
       client.stop();
-      gateway.stdin.end();
+      gateway.stdin!.end();
       await Promise.race([once(gateway, "exit"), delay(10_000)]);
       if (gateway.exitCode === null) gateway.kill();
       identity.mockRestore();
@@ -236,5 +246,5 @@ it.skipIf(!host)(
       cleanup();
     }
   },
-  150_000,
+  300_000,
 );

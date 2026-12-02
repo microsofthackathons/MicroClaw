@@ -2,6 +2,7 @@ import fs from "node:fs/promises";
 import { bounded } from "./bounded.mjs";
 import path from "node:path";
 import { createHash } from "node:crypto";
+import { atomicWrite } from "./atomic-write.mjs";
 
 export const MASK_COLOR = "#475569";
 const defaultTitles = {
@@ -109,13 +110,6 @@ frames.forEach((frame,index)=>{const button=document.createElement('button');but
 function show(index){if(!frames.length){byId('shot').hidden=true;byId('missing').hidden=false;byId('title').textContent='尚无截图';return}selected=Math.max(0,Math.min(frames.length-1,index));const frame=frames[selected];byId('title').textContent=frame.title;byId('time').textContent=format(frame.at)+' · 截图耗时 '+frame.captureMs+'ms';byId('description').textContent=frame.description;byId('position').textContent=(selected+1)+' / '+frames.length;byId('facts').textContent=JSON.stringify(frame.facts,null,2);byId('conversation').hidden=!frame.conversation;if(frame.conversation){byId('conversation').open=true;byId('user-input').value=frame.conversation.user||'';byId('assistant-output').value=frame.conversation.assistant||'';}if(frame.name)history.replaceState(null,'','#'+encodeURIComponent(frame.name));byId('shot').hidden=!frame.file;byId('missing').hidden=!!frame.file;byId('original').hidden=!frame.file;if(frame.file){byId('shot').src=frame.file;byId('original').href=frame.file}document.querySelectorAll('.frame').forEach((button,i)=>button.classList.toggle('active',i===selected));byId('previous').disabled=selected===0;byId('next').disabled=selected===frames.length-1}
 byId('previous').onclick=()=>show(selected-1);byId('next').onclick=()=>show(selected+1);document.addEventListener('keydown',event=>{if(event.key==='ArrowLeft')show(selected-1);if(event.key==='ArrowRight')show(selected+1)});byId('checks').textContent=JSON.stringify({execution:data.executionStatus,stage:data.currentStage,reason:data.reason,missing:data.missing,checkpoints:data.checkpoints,verdict:data.verdict},null,2);show(Math.max(0,frames.findIndex(frame=>frame.name===(decodeURIComponent(location.hash.slice(1))||(data.privacy==='local-details'?'query':'')))));
 </script></body></html>`;
-}
-
-async function atomicWrite(filename, contents) {
-  await fs.mkdir(path.dirname(filename), { recursive: true });
-  const temporary = filename + ".tmp";
-  await fs.writeFile(temporary, contents);
-  await fs.rename(temporary, filename);
 }
 
 async function writeReport(directory, recording, mirrorDirectory) {

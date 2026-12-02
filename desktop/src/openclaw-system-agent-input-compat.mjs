@@ -14,6 +14,13 @@ export const PINNED_SYSTEM_AGENT_INPUT = {
   workspaceModule: "workspace-BsWL-mDu.mjs",
   workspaceSha256: "e72da2c897281cb4a65607e712fb3843be01f4385ca0021e676004cf73a7e64c",
 };
+export const PINNED_SYSTEM_AGENT_INPUT_1113 = {
+  version: "2026.11.13",
+  module: "system-agent-tool-BSBDblTb.mjs",
+  sha256: "237389e2058376924f37ad9907df3360129bfe74c3dbee722267f0855f9a7ab6",
+  workspaceModule: "operations-H7jZftg1.mjs",
+  workspaceSha256: "63fca93dd20cd022ce23a7e438894e8d126cf69caa09a0b05dcf6efe3234f1c0",
+};
 
 const PURPOSE = "Operating purpose for a custom agent, saved in its workspace AGENTS.md";
 const ROLE = "Bundled role for create_agent; coordinator is the chief of staff";
@@ -52,6 +59,37 @@ export function omitOptionalNulls(params, schema) {
 }
 
 export function patchSystemAgentInputSource(source) {
+  if (source.includes("function operationForAction(e){")) {
+    const replacements = [
+      [
+        PURPOSE,
+        `${PURPOSE}. Requires a local workspace; omit role or set role=null when supplying purpose`,
+      ],
+      [
+        ROLE,
+        `${ROLE}. Mutually exclusive with purpose; omit role or set role=null for a custom-purpose agent`,
+      ],
+      [
+        "parameters:SystemAgentToolSchema,",
+        "parameters:nullableOptionalParameters(SystemAgentToolSchema),",
+      ],
+      [
+        "function operationForAction(e){",
+        `${nullableOptionalParameters.toString()}\n${omitOptionalNulls.toString()}\nfunction operationForAction(e){e=omitOptionalNulls(e,SystemAgentToolSchema);`,
+      ],
+      [
+        "const r=optionalStrings(`name`,`purpose`);",
+        'const r=optionalStrings(`name`,`purpose`);if(t&&r.purpose)throw new ToolInputError("openclaw: create_agent purpose and role are mutually exclusive. For a custom-purpose agent, omit role or set role=null. For a bundled-role agent, omit purpose or set purpose=null. Submit the corrected request for a new approval; no proposal has been staged.");',
+      ],
+    ];
+    let patched = source;
+    for (const [before, after] of replacements) {
+      if (patched.split(before).length !== 2)
+        throw new Error("System agent input no longer matches the pinned contract");
+      patched = patched.replace(before, () => after);
+    }
+    return patched;
+  }
   for (const marker of [PURPOSE, ROLE, IDENTITY, OPERATION, PARAMETERS]) {
     if (source.indexOf(marker) < 0 || source.indexOf(marker) !== source.lastIndexOf(marker))
       throw new Error("System agent input no longer matches the pinned contract");
@@ -81,23 +119,21 @@ export function patchSystemAgentInputSource(source) {
 export function initializeSystemAgentInput(packageDir) {
   if (!packageDir || !isAbsolute(packageDir)) return false;
   const metadata = JSON.parse(readFileSync(join(packageDir, "package.json"), "utf8"));
-  if (metadata.name !== "openclaw" || metadata.version !== PINNED_SYSTEM_AGENT_INPUT.version)
-    return false;
+  const pin =
+    metadata.version === "2026.11.13" ? PINNED_SYSTEM_AGENT_INPUT_1113 : PINNED_SYSTEM_AGENT_INPUT;
+  if (metadata.name !== "openclaw" || metadata.version !== pin.version) return false;
   const canonical = process.platform === "win32" ? realpathSync.native : realpathSync;
-  const file = canonical(join(packageDir, "dist", PINNED_SYSTEM_AGENT_INPUT.module));
+  const file = canonical(join(packageDir, "dist", pin.module));
   const digest = (source) => createHash("sha256").update(source).digest("hex");
-  if (digest(readFileSync(file)) !== PINNED_SYSTEM_AGENT_INPUT.sha256) return false;
-  if (
-    digest(readFileSync(join(packageDir, "dist", PINNED_SYSTEM_AGENT_INPUT.workspaceModule))) !==
-    PINNED_SYSTEM_AGENT_INPUT.workspaceSha256
-  )
+  if (digest(readFileSync(file)) !== pin.sha256) return false;
+  if (digest(readFileSync(join(packageDir, "dist", pin.workspaceModule))) !== pin.workspaceSha256)
     return false;
   registerHooks({
     load(url, context, nextLoad) {
       const result = nextLoad(url, context);
       if (
         !url.startsWith("file:") ||
-        !url.includes(PINNED_SYSTEM_AGENT_INPUT.module) ||
+        !url.includes(pin.module) ||
         canonical(fileURLToPath(url)) !== file ||
         result.source === undefined ||
         result.source === null
@@ -107,7 +143,7 @@ export function initializeSystemAgentInput(packageDir) {
         typeof result.source === "string"
           ? result.source
           : Buffer.from(result.source).toString("utf8");
-      if (digest(source) !== PINNED_SYSTEM_AGENT_INPUT.sha256) return result;
+      if (digest(source) !== pin.sha256) return result;
       return { ...result, source: patchSystemAgentInputSource(source) };
     },
   });

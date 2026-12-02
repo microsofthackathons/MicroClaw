@@ -238,13 +238,13 @@ describe("exact contained PowerShell prepared initialization", () => {
         envelope,
         nodeId,
         "test-generation",
-        "limited-dacl",
+        "full",
       );
       if (!approval) throw new Error("Initialized native plan failed main normalization");
       expect(approval.providerInitialization).toEqual(initialization);
       expect(
-        normalizeWindowsNodeMxcGatewayApproval(envelope, nodeId, "test-generation", "full"),
-      ).toEqual(expect.objectContaining({ providerInitialization: initialization }));
+        normalizeWindowsNodeMxcGatewayApproval(envelope, nodeId, "test-generation", "limited-dacl"),
+      ).toBeNull();
       const owner = normalizeWeixinRemoteApprovalOwner("bot", peer, "2026-10-20T00:00:00Z");
       const broker = new WindowsNodeMxcWeixinRemoteApprovalBroker(undefined, () => ({
         accountId: "bot",
@@ -278,11 +278,11 @@ describe("exact contained PowerShell prepared initialization", () => {
           policyFingerprint: "b".repeat(64),
           nodeId,
           activationLeaseHash: "d".repeat(64),
-          requestedMode: "limited-dacl",
-          effectiveMode: "appcontainer-dacl",
+          requestedMode: "full",
+          effectiveMode: "base-container",
         },
       });
-      expect(result.status).toBe("created");
+      expect(result.status, JSON.stringify(result)).toBe("created");
       if (result.status !== "created")
         throw new Error(`Phone presentation rejected: ${result.reason}`);
       expect(result.delivery.text.split("\n\n")[1]).toBe(

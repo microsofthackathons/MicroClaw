@@ -27,7 +27,7 @@ export function prepareDefaultModelWrite(input: {
   const config = object(originalConfig);
   const mode = object(object(config.gateway).reload).mode;
   if (
-    gateway.serverVersion?.split("+", 1)[0] !== "2026.10.10" ||
+    !["2026.10.10", "2026.11.13"].includes(gateway.serverVersion?.split("+", 1)[0] ?? "") ||
     !gateway.methods.includes("config.set") ||
     (mode !== undefined && mode !== "hot" && mode !== "hybrid")
   )

@@ -767,6 +767,8 @@ describe("local model protocol guards", () => {
     "2026.10.5+build.1",
     "2026.10.10",
     "2026.10.10+build.1",
+    "2026.11.13",
+    "2026.11.13+build.1",
   ])("accepts the verified Gateway release %s", (version) =>
     expect(supportsLocalModelGatewayVersion(version)).toBe(true),
   );
@@ -1640,6 +1642,8 @@ describe("local model lifecycle", () => {
     ["2026.10.5+build.1", "2026.10.5"],
     ["2026.10.10", "2026.10.5"],
     ["2026.10.10+build.1", "2026.10.5"],
+    ["2026.11.13", "2026.10.5"],
+    ["2026.11.13+build.1", "2026.10.5"],
   ])(
     "pins the official install for Gateway %s to provider %s",
     async (gatewayVersion, pluginVersion) => {

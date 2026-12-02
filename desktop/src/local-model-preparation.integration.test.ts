@@ -1,3 +1,5 @@
+import { getGatewayProcessStdio } from "./gateway-lifecycle";
+import { createRequire } from "node:module";
 import { createHash, randomUUID } from "node:crypto";
 import { spawn, spawnSync } from "node:child_process";
 import {
@@ -20,6 +22,9 @@ import { LocalModelService } from "./local-model-service";
 import { LOCAL_MODEL_PRESETS } from "./local-model-catalog";
 import type { LocalModelOperation, LocalModelReceipt } from "./local-model-types";
 import { parseManagedModelPaths } from "./local-model-files";
+const { npmRegistryEnvironment, resolveBuildNpmRegistry } = createRequire(__filename)(
+  "../scripts/npm-registry.mjs",
+);
 
 const entry = process.env.MICROCLAW_TEST_OPENCLAW_ENTRY;
 const cache = process.env.MICROCLAW_TEST_LOCAL_CACHE;
@@ -69,6 +74,8 @@ it.skipIf(!entry || !plugin)(
       const port = address.port;
       await new Promise<void>((resolve) => listener.close(() => resolve()));
       const before = {
+        meta: { migrations: { skillWorkshopPlugin: true } },
+        cron: { enabled: false },
         gateway: { mode: "local", bind: "loopback", port, auth: { mode: "token", token } },
         agents: {
           ownership: "explicit",
@@ -76,7 +83,6 @@ it.skipIf(!entry || !plugin)(
           defaults: {
             model: { primary: "cloud/keep" },
             workspace: path.join(root, "workspace"),
-            heartbeat: { every: "0m" },
           },
         },
         plugins: cache
@@ -101,7 +107,23 @@ it.skipIf(!entry || !plugin)(
         ],
         {
           env: {
-            ...process.env,
+            ...npmRegistryEnvironment(
+              Object.fromEntries(
+                Object.entries(process.env).filter(
+                  ([key]) =>
+                    !/TOKEN|KEY|SECRET|PASSWORD|CREDENTIAL|^MICROCLAW_|^OPENCLAW_|^NODE_OPTIONS$|^NODE_ENV$|^VITEST|^ELECTRON_/i.test(
+                      key,
+                    ),
+                ),
+              ),
+              resolveBuildNpmRegistry(),
+            ),
+            HOME: path.join(root, "home"),
+            USERPROFILE: path.join(root, "home"),
+            OPENCLAW_HOME: path.join(root, "home"),
+            APPDATA: path.join(root, "appdata"),
+            LOCALAPPDATA: path.join(root, "localappdata"),
+            NODE_DISABLE_COMPILE_CACHE: "1",
             OPENCLAW_STATE_DIR: root,
             OPENCLAW_CONFIG_PATH: configPath,
             OPENCLAW_NO_RESPAWN: "1",
@@ -112,7 +134,7 @@ it.skipIf(!entry || !plugin)(
             MICROCLAW_LOCAL_MODEL_PLUGIN_DIR: isolatedPlugin,
           },
           windowsHide: true,
-          stdio: ["ignore", "pipe", "pipe"],
+          stdio: getGatewayProcessStdio(),
         },
       );
       child.stdout?.on("data", (chunk) => {
@@ -127,6 +149,12 @@ it.skipIf(!entry || !plugin)(
         timeout: 180_000,
         interval: 500,
       });
+      await vi.waitFor(
+        async () => {
+          expect((await fetch(`http://127.0.0.1:${port}/readyz`)).ok).toBe(true);
+        },
+        { timeout: 180_000, interval: 500 },
+      );
       const connectionGeneration = client.connectionGeneration;
       const rawGatewayRequest = client.request.bind(client);
       async function gatewayRequest<Response>(

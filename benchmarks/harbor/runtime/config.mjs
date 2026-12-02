@@ -4,6 +4,7 @@ import os from "node:os";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { getCase, defaultTask } from "./cases.mjs";
 import { protectConfig, resolveCredentials } from "./credentials.mjs";
+import { isReviewedCredentialRuntime } from "../support/credentials/reviewed-runtimes.mjs";
 
 export const benchRoot = fileURLToPath(new URL("../", import.meta.url));
 export const repoRoot = path.resolve(benchRoot, "../..");
@@ -113,8 +114,7 @@ export async function readConfig(filename = defaultConfigPath, selection = defau
         .readFile(path.join(config.model.runtimeDir, "package.json"), "utf8")
         .then(JSON.parse)
         .catch(() => null);
-      if (meta?.name !== "openclaw" || meta.version !== "2026.10.10")
-        missing.push("model.runtimeDir.compatible");
+      if (!isReviewedCredentialRuntime(meta)) missing.push("model.runtimeDir.compatible");
     }
   }
   if (

@@ -23,7 +23,7 @@ describe("agent ownership migration", () => {
     expect(config.agents).toEqual({
       ownership: "explicit",
       entries: { main: { workspace: path.join(stateDir, "workspace") }, archive: {} },
-      defaults: { heartbeat: { agentId: "main" }, systemAgent: { agentId: "main" } },
+      defaults: { systemAgent: { agentId: "main" } },
     });
     expect(config.bindings).toEqual([
       { agentId: "main", match: { channel: "openclaw-weixin", accountId: "*" } },
@@ -47,7 +47,6 @@ describe("agent ownership migration", () => {
       ownership: "explicit",
       defaults: {
         workspace: "~/existing-workspace",
-        heartbeat: { agentId: "analyst" },
         systemAgent: { agentId: "analyst" },
         authInheritance: { agentId: "analyst" },
         sessionStore: { agentId: "analyst" },
