@@ -222,9 +222,9 @@ class WindowsSetupUpgradeTests(unittest.TestCase):
     def _write_weixin_payload(self, root: Path, marker: str = "same") -> None:
         files = {
             "package.json": json.dumps(
-                {"name": "@tencent-weixin/openclaw-weixin", "version": "2.4.6"}
+                {"name": "@tencent-weixin/openclaw-weixin", "version": "2.4.10"}
             ),
-            "openclaw.plugin.json": json.dumps({"id": "openclaw-weixin", "version": "2.4.6"}),
+            "openclaw.plugin.json": json.dumps({"id": "openclaw-weixin", "version": "2.4.10"}),
             "dist/index.js": marker,
             "node_modules/zod/package.json": json.dumps({"version": "4.4.3"}),
             "node_modules/qrcode-terminal/package.json": json.dumps({"version": "0.12.0"}),
@@ -246,7 +246,7 @@ class WindowsSetupUpgradeTests(unittest.TestCase):
         payload: dict[str, object] = {
             "plugin": {
                 "id": "openclaw-weixin",
-                "version": "2.4.6",
+                "version": "2.4.10",
                 "rootDir": str(installed),
                 "enabled": enabled,
                 "status": status,
@@ -256,7 +256,7 @@ class WindowsSetupUpgradeTests(unittest.TestCase):
         if tracked:
             payload["install"] = {
                 "installPath": str(installed),
-                "version": "2.4.6",
+                "version": "2.4.10",
             }
         return payload
 
@@ -312,7 +312,7 @@ class WindowsSetupUpgradeTests(unittest.TestCase):
             self._write_weixin_payload(staged)
             self.assertIsNone(self.ws._find_bundled_weixin_plugin())
             package = {
-                "version": "2.4.6",
+                "version": "2.4.10",
                 "microclaw": {"sdkCompatibility": OPENCLAW_TARGET_VERSION},
             }
             (staged / "package.json").write_text(json.dumps(package), encoding="utf-8")

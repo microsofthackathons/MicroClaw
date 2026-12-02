@@ -7,7 +7,10 @@ import { loadConfigBotAgent, loadConfigRouteTag } from "../auth/accounts.js";
 import { logger } from "../util/logger.js";
 import { redactBody, redactUrl } from "../util/redact.js";
 import { parseWeixinUpdatesJson } from "./provider-metadata.js";
-import { WeixinMessageDeliveryError, type WeixinDeliveryDiagnostic } from "../messaging/delivery-diagnostics.js";
+import {
+  WeixinMessageDeliveryError,
+  type WeixinDeliveryDiagnostic,
+} from "../messaging/delivery-diagnostics.js";
 
 import type {
   BaseInfo,
@@ -274,16 +277,32 @@ export function classifyFetchError(err: unknown): {
   const matchedCode = causeCode || (typeof cause === "string" ? cause : "");
 
   if (/ENOTFOUND|EAI_AGAIN|getaddrinfo/i.test(causeStr)) {
-    return { type: "dns", description: "DNS resolution failed, check DNS configuration", ...(matchedCode ? { code: matchedCode } : {}) };
+    return {
+      type: "dns",
+      description: "DNS resolution failed, check DNS configuration",
+      ...(matchedCode ? { code: matchedCode } : {}),
+    };
   }
   if (/ECONNREFUSED/i.test(causeStr)) {
-    return { type: "tcp", description: "TCP connection refused", ...(matchedCode ? { code: matchedCode } : {}) };
+    return {
+      type: "tcp",
+      description: "TCP connection refused",
+      ...(matchedCode ? { code: matchedCode } : {}),
+    };
   }
   if (/UND_ERR_CONNECT_TIMEOUT|ETIMEDOUT|ENETUNREACH|EHOSTUNREACH/i.test(causeStr)) {
-    return { type: "tcp", description: "TCP connection timeout or unreachable", ...(matchedCode ? { code: matchedCode } : {}) };
+    return {
+      type: "tcp",
+      description: "TCP connection timeout or unreachable",
+      ...(matchedCode ? { code: matchedCode } : {}),
+    };
   }
   if (/UND_ERR_SOCKET|SSL|TLS|CERT|UNABLE_TO_VERIFY|DEPTH_ZERO/i.test(causeStr)) {
-    return { type: "tls", description: "TLS handshake error", ...(matchedCode ? { code: matchedCode } : {}) };
+    return {
+      type: "tls",
+      description: "TLS handshake error",
+      ...(matchedCode ? { code: matchedCode } : {}),
+    };
   }
 
   return { type: "unknown", description: "network request failed" };
@@ -308,8 +327,7 @@ export async function apiGetFetch(params: {
   logger.debug(`GET ${redactUrl(url.toString())}`);
 
   const timeoutMs = params.timeoutMs;
-  const controller =
-    timeoutMs != null && timeoutMs > 0 ? new AbortController() : undefined;
+  const controller = timeoutMs != null && timeoutMs > 0 ? new AbortController() : undefined;
   const t =
     controller != null && timeoutMs != null
       ? setTimeout(() => controller.abort(), timeoutMs)
@@ -349,10 +367,10 @@ export async function apiGetFetch(params: {
  * This lets gateway channel-stop aborts cancel in-flight long-poll requests
  * immediately while preserving the existing timeout-driven AbortError path.
  */
-function combineAbortSignals(params: {
-  internal?: AbortController;
-  external?: AbortSignal;
-}): { signal?: AbortSignal; cleanup: () => void } {
+function combineAbortSignals(params: { internal?: AbortController; external?: AbortSignal }): {
+  signal?: AbortSignal;
+  cleanup: () => void;
+} {
   const { internal, external } = params;
   if (!external) {
     return { signal: internal?.signal, cleanup: () => {} };
@@ -397,8 +415,7 @@ export async function apiPostFetch(params: {
   if (!params.deliveryDiagnostic)
     logger.debug(`POST ${redactUrl(url.toString())} body=${redactBody(params.body)}`);
 
-  const controller =
-    params.timeoutMs !== undefined ? new AbortController() : undefined;
+  const controller = params.timeoutMs !== undefined ? new AbortController() : undefined;
   const t =
     controller != null && params.timeoutMs !== undefined
       ? setTimeout(() => controller.abort(), params.timeoutMs)
@@ -422,7 +439,10 @@ export async function apiPostFetch(params: {
     if (!res.ok) {
       if (params.deliveryDiagnostic) {
         httpRejected = true;
-        const diagnostic: WeixinDeliveryDiagnostic = { code: "http-rejected", httpStatus: res.status };
+        const diagnostic: WeixinDeliveryDiagnostic = {
+          code: "http-rejected",
+          httpStatus: res.status,
+        };
         params.deliveryDiagnostic(diagnostic);
         throw new WeixinMessageDeliveryError(diagnostic);
       }
@@ -491,7 +511,9 @@ export async function getUpdates(
       if (params.abortSignal?.aborted) {
         logger.debug(`getUpdates: aborted by external signal`);
       } else {
-        logger.debug(`getUpdates: client-side timeout after ${timeout}ms, returning empty response`);
+        logger.debug(
+          `getUpdates: client-side timeout after ${timeout}ms, returning empty response`,
+        );
         params.onPollTimeout?.();
       }
       return { ret: 0, msgs: [], get_updates_buf: params.get_updates_buf };
@@ -529,13 +551,74 @@ export async function getUploadUrl(
   return resp;
 }
 
-/** Send a single message downstream. */
+const LOSSLESS_ID_FIELDS = new Set(["message_id", "msg_id", "svr_id"]);
+
+/**
+ * Quote uint64 message identifiers before JSON.parse sees them. This scanner
+ * only rewrites actual object properties, never matching text inside JSON strings.
+ */
+export function parseWeixinApiJson<T>(rawText: string): T {
+  let output = "";
+  let index = 0;
+  while (index < rawText.length) {
+    if (rawText[index] !== '"') {
+      output += rawText[index++];
+      continue;
+    }
+
+    const stringStart = index;
+    index++;
+    let escaped = false;
+    while (index < rawText.length) {
+      const char = rawText[index++];
+      if (escaped) {
+        escaped = false;
+      } else if (char === "\\") {
+        escaped = true;
+      } else if (char === '"') {
+        break;
+      }
+    }
+    const stringToken = rawText.slice(stringStart, index);
+    output += stringToken;
+
+    let cursor = index;
+    while (/\s/.test(rawText[cursor] ?? "")) cursor++;
+    if (rawText[cursor] !== ":") continue;
+
+    let key: unknown;
+    try {
+      key = JSON.parse(stringToken);
+    } catch {
+      continue;
+    }
+    if (typeof key !== "string" || !LOSSLESS_ID_FIELDS.has(key)) continue;
+
+    output += rawText.slice(index, cursor + 1);
+    cursor++;
+    while (/\s/.test(rawText[cursor] ?? "")) {
+      output += rawText[cursor++];
+    }
+    const numberStart = cursor;
+    if (rawText[cursor] === "-") cursor++;
+    while (/\d/.test(rawText[cursor] ?? "")) cursor++;
+    if (cursor > numberStart && !(cursor === numberStart + 1 && rawText[numberStart] === "-")) {
+      output += `"${rawText.slice(numberStart, cursor)}"`;
+      index = cursor;
+    } else {
+      index = numberStart;
+    }
+  }
+  return JSON.parse(output) as T;
+}
+
+/** Send a single message downstream and return the server-assigned message ID. */
 export async function sendMessage(
   params: WeixinApiOptions & {
     body: SendMessageReq;
     deliveryDiagnostic?: (diagnostic: WeixinDeliveryDiagnostic) => void;
   },
-): Promise<void> {
+): Promise<SendMessageResp> {
   const rawText = await apiPostFetch({
     baseUrl: params.baseUrl,
     endpoint: "ilink/bot/sendmessage",
@@ -547,7 +630,7 @@ export async function sendMessage(
   });
   let resp: SendMessageResp;
   try {
-    resp = JSON.parse(rawText);
+    resp = parseWeixinApiJson<SendMessageResp>(rawText);
     if (!resp || typeof resp !== "object" || Array.isArray(resp))
       throw new Error("Invalid WeChat send response");
     if (Object.hasOwn(resp, "ret") && !Number.isSafeInteger(resp.ret))
@@ -567,11 +650,10 @@ export async function sendMessage(
       params.deliveryDiagnostic(diagnostic);
       throw new WeixinMessageDeliveryError(diagnostic);
     }
-    throw new Error(
-      `sendMessage ret=${resp.ret} errmsg=${resp.errmsg ?? "(none)"}`,
-    );
+    throw new Error(`sendMessage ret=${resp.ret} errmsg=${resp.errmsg ?? "(none)"}`);
   }
   params.deliveryDiagnostic?.({ code: "provider-accepted" });
+  return resp;
 }
 
 /** Fetch bot config (includes typing_ticket) for a given user. */

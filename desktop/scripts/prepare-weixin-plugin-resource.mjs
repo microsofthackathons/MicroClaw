@@ -7,8 +7,9 @@ import { fileURLToPath } from "node:url";
 import { stageWeixinRuntime } from "./stage-weixin-runtime.mjs";
 
 export const WEIXIN_RUNTIME_MANIFEST_CONTRACT = "microclaw.weixin-runtime.v1";
+export const WEIXIN_VENDOR_ARCHIVE_NAME = "tencent-weixin-openclaw-weixin-2.4.10.repacked.tgz";
 export const WEIXIN_VENDOR_ARCHIVE_SHA256 =
-  "ef1c3600ca2fc0ee9076c1327af1e0d5d2e8e19fbb61e9f56c961fcde0bd07f6";
+  "8453fa81e09fb66e86536c03a6da3f2a6a2ebf12962f6d72f5acb9733c8941e0";
 export const WEIXIN_DEPENDENCY_ARCHIVES = [
   {
     name: "qrcode-terminal",
@@ -30,7 +31,7 @@ const scriptDir = path.dirname(fileURLToPath(import.meta.url));
 const desktopDir = path.resolve(scriptDir, "..");
 const repositoryDir = path.resolve(desktopDir, "..");
 const sourceDir = path.join(repositoryDir, "plugins", "openclaw-weixin");
-const vendorArchive = path.join(sourceDir, "vendor", "tencent-weixin-openclaw-weixin-2.4.6.tgz");
+const vendorArchive = path.join(sourceDir, "vendor", WEIXIN_VENDOR_ARCHIVE_NAME);
 const resourcesDir = path.join(desktopDir, "resources");
 const resourceDir = path.join(resourcesDir, "openclaw-weixin");
 
@@ -97,7 +98,7 @@ function readRequiredOpenClawExports(root) {
   const imports = new Set();
   const distRoot = path.join(root, "dist");
   for (const relative of listRegularFiles(distRoot)) {
-    if (!relative.endsWith(".js")) continue;
+    if (!/\.(?:js|mjs)$/.test(relative)) continue;
     const source = fs.readFileSync(path.join(distRoot, relative), "utf8");
     for (const match of source.matchAll(/["']openclaw\/([^"']+)["']/g)) {
       imports.add(`./${match[1]}`);
@@ -158,6 +159,10 @@ export function prepareWeixinPluginResource({
       force: true,
     });
     const sourcePackage = JSON.parse(fs.readFileSync(path.join(source, "package.json"), "utf8"));
+    if (sourcePackage.microclaw?.nativeAccountStorageVersion !== 1)
+      throw new Error(
+        "The Weixin source must declare its reviewed native account storage contract",
+      );
     for (const dependency of WEIXIN_DEPENDENCY_ARCHIVES) {
       if (sourcePackage.dependencies?.[dependency.name] !== dependency.declaredVersion) {
         throw new Error(

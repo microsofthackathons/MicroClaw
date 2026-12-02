@@ -14,6 +14,7 @@ export type WeixinReplyProgressSenderDeps = {
     contextToken?: string;
     runId?: string;
     isActive?: () => boolean;
+    accountId?: string;
   };
 };
 
@@ -48,7 +49,12 @@ export class WeixinReplyProgressSender {
     this.to = deps.to;
     this.accountId = deps.accountId;
     this.isActive = deps.isActive;
-    this.opts = { ...deps.opts, runId: deps.runId, isActive: deps.isActive };
+    this.opts = {
+      ...deps.opts,
+      runId: deps.runId,
+      accountId: deps.accountId,
+      isActive: deps.isActive,
+    };
   }
 
   get replyOptions() {
@@ -71,7 +77,9 @@ export class WeixinReplyProgressSender {
         });
       })
       .catch((err) => {
-        logger.warn(`${label}: failed to=${this.to} accountId=${this.accountId} runId=${this.runId} err=${String(err)}`);
+        logger.warn(
+          `${label}: failed to=${this.to} accountId=${this.accountId} runId=${this.runId} err=${String(err)}`,
+        );
       });
   }
 
@@ -121,7 +129,9 @@ export class WeixinReplyProgressSender {
     try {
       await this.sendChain;
     } catch (err) {
-      logger.warn(`WeixinReplyProgressSender.finalize: send drain failed runId=${this.runId} err=${String(err)}`);
+      logger.warn(
+        `WeixinReplyProgressSender.finalize: send drain failed runId=${this.runId} err=${String(err)}`,
+      );
     }
   }
 }

@@ -428,8 +428,8 @@ describe("actual guarded WeChat disconnect IPC handler", () => {
       expect(await h.invoke()).toEqual({ ok: true });
       expect(h.context.assertTrustedRendererIpc).toHaveBeenCalledOnce();
       expect(h.request).toHaveBeenCalledExactlyOnceWith(
-        "channels.logout",
-        { channel: "openclaw-weixin", accountId: owner.accountId },
+        "weixin.account.disconnect",
+        { accountId: owner.accountId },
         10_000,
       );
       expect(h.readAccount()).toEqual(absent());

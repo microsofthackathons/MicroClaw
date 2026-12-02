@@ -40,6 +40,52 @@ function fixture() {
 }
 
 describe("guarded MXC WeChat login", () => {
+  it("permits only native registration changes while retaining every other config fence", () => {
+    const before = {
+      gateway: { bind: "loopback" },
+      channels: {
+        "openclaw-weixin": {
+          enabled: true,
+          accounts: { old: { name: "Old" } },
+        },
+      },
+    };
+    const after = {
+      gateway: { bind: "loopback" },
+      channels: {
+        "openclaw-weixin": {
+          enabled: true,
+          accounts: { next: {} },
+          channelConfigUpdatedAt: new Date().toISOString(),
+        },
+      },
+    };
+    expect(() =>
+      assertWeixinLoginConfigUnchanged(before, after, { allowNativeAccountRegistration: true }),
+    ).not.toThrow();
+    expect(() => assertWeixinLoginConfigUnchanged(before, after)).toThrow("configuration changed");
+    expect(() =>
+      assertWeixinLoginConfigUnchanged(
+        before,
+        { ...after, gateway: { bind: "lan" } },
+        { allowNativeAccountRegistration: true },
+      ),
+    ).toThrow("configuration changed");
+    expect(() =>
+      assertWeixinLoginConfigUnchanged(
+        before,
+        {
+          channels: {
+            "openclaw-weixin": {
+              enabled: true,
+              accounts: { old: { name: "Changed policy" } },
+            },
+          },
+        },
+        { allowNativeAccountRegistration: true },
+      ),
+    ).toThrow("Unexpected WeChat account policy");
+  });
   it.each(["connected", "cancelled", "disconnected"] as const)(
     "reattests in place before releasing ownership (outcome=%s)",
     async (outcome) => {

@@ -5,7 +5,44 @@ import {
   type WeixinRemoteApprovalConfiguration,
 } from "./windows-node-mxc-weixin-remote-approval";
 
-export function assertWeixinLoginConfigUnchanged(before: unknown, after: unknown): void {
+export function assertWeixinLoginConfigUnchanged(
+  before: unknown,
+  after: unknown,
+  options?: { allowNativeAccountRegistration: boolean },
+): void {
+  const stripRegistration = (value: unknown) => {
+    const config = structuredClone(value) as {
+      channels?: Record<string, Record<string, unknown>>;
+    } | null;
+    const channel = config?.channels?.["openclaw-weixin"];
+    if (channel) {
+      delete channel.accounts;
+      delete channel.channelConfigUpdatedAt;
+      if (Object.keys(channel).length === 0) delete config!.channels!["openclaw-weixin"];
+    }
+    if (config?.channels && Object.keys(config.channels).length === 0) delete config.channels;
+    return config;
+  };
+  if (options?.allowNativeAccountRegistration) {
+    const accountMap = (value: unknown) =>
+      (value as { channels?: { "openclaw-weixin"?: { accounts?: Record<string, unknown> } } })
+        ?.channels?.["openclaw-weixin"]?.accounts ?? {};
+    const previous = accountMap(before);
+    const next = accountMap(after);
+    if (
+      !next ||
+      typeof next !== "object" ||
+      Array.isArray(next) ||
+      Object.keys(next).length > 1 ||
+      Object.entries(next).some(
+        ([id, value]) =>
+          !/^[a-z0-9][a-z0-9_-]{0,63}$/.test(id) ||
+          !isDeepStrictEqual(value, Object.hasOwn(previous, id) ? previous[id] : {}),
+      )
+    )
+      throw new Error("Unexpected WeChat account policy change during sign-in");
+    if (isDeepStrictEqual(stripRegistration(before), stripRegistration(after))) return;
+  }
   if (!isDeepStrictEqual(before, after))
     throw new Error(
       "Gateway configuration changed during WeChat account change; execution remains locked",

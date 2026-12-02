@@ -53,6 +53,14 @@ export function parseWeixinUpdatesJson(rawText: string): GetUpdatesResp {
       value: unknown,
       context?: { source?: string },
     ) {
+      // 2.4.10 quote references also carry uint64 ids below item_list. Keep
+      // their wire lexemes without changing the MXC message/sequence evidence.
+      if (key === "msg_id" || key === "svr_id") {
+        if (typeof value !== "number") return value;
+        if (typeof context?.source !== "string")
+          throw new Error("WeChat quote identifiers require the supported Node runtime");
+        return context.source;
+      }
       if (key !== "message_id" && key !== "seq") return value;
       const shapes = wireShapes.get(this) ?? {};
       shapes[key] = fieldShape(value, true);
@@ -61,6 +69,7 @@ export function parseWeixinUpdatesJson(rawText: string): GetUpdatesResp {
         const numbers = wireNumbers.get(this) ?? {};
         numbers[key] = context.source;
         wireNumbers.set(this, numbers);
+        if (key === "message_id") return context.source;
       }
       return value;
     },

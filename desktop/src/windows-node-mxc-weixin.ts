@@ -38,13 +38,6 @@ function asRecord(value: unknown): JsonRecord {
   return value && typeof value === "object" && !Array.isArray(value) ? (value as JsonRecord) : {};
 }
 
-function safeAccountKey(raw: string): string {
-  const trimmed = raw.trim().toLowerCase();
-  const safe = trimmed.replace(/[\\/:*?"<>|]/g, "_").replace(/\.\./g, "_");
-  if (!safe || safe === "_") throw new Error("MXC WeChat account id is invalid");
-  return safe;
-}
-
 function readJsonRecord(filePath: string): JsonRecord | null {
   try {
     const parsed: unknown = JSON.parse(fs.readFileSync(filePath, "utf8"));
@@ -53,31 +46,6 @@ function readJsonRecord(filePath: string): JsonRecord | null {
       : null;
   } catch {
     return null;
-  }
-}
-
-function readAllowFrom(filePath: string): string[] {
-  const allowFrom = readJsonRecord(filePath)?.allowFrom;
-  return Array.isArray(allowFrom)
-    ? allowFrom
-        .filter((value): value is string => typeof value === "string")
-        .map((value) => value.trim())
-        .filter(Boolean)
-    : [];
-}
-
-function atomicWriteJson(filePath: string, value: JsonRecord): void {
-  fs.mkdirSync(path.dirname(filePath), { recursive: true });
-  const temporary = `${filePath}.${process.pid}.${randomBytes(6).toString("hex")}.tmp`;
-  try {
-    fs.writeFileSync(temporary, JSON.stringify(value, null, 2), "utf8");
-    fs.renameSync(temporary, filePath);
-  } finally {
-    try {
-      fs.unlinkSync(temporary);
-    } catch {
-      // Already promoted or never created.
-    }
   }
 }
 
@@ -97,91 +65,59 @@ export function resolveStoredWindowsNodeMxcWeixinAccountPath(
   return primary;
 }
 
-export function readWindowsNodeMxcWeixinAllowedSenders(params: {
-  stateDir: string;
-  credentialsDir?: string;
+/** Callers supply the native store reader; legacy credential JSON is never consulted. */
+export async function readWindowsNodeMxcWeixinAllowedSenders(params: {
   accountId: string;
-}): string[] {
-  const credentialsDir = params.credentialsDir?.trim() || path.join(params.stateDir, "credentials");
-  return readAllowFrom(
-    path.join(credentialsDir, `openclaw-weixin-${safeAccountKey(params.accountId)}-allowFrom.json`),
-  );
+  readAllowFromStore(accountId: string): Promise<string[]>;
+}): Promise<string[]> {
+  if (!/^[a-z0-9][a-z0-9_-]{0,63}$/.test(params.accountId))
+    throw new Error("Invalid native WeChat account");
+  return [
+    ...new Set(
+      (await params.readAllowFromStore(params.accountId)).filter(
+        (entry) => typeof entry === "string" && entry.trim(),
+      ),
+    ),
+  ];
 }
 
-export function preflightWindowsNodeMxcWeixinAuthorization(params: {
+export async function preflightWindowsNodeMxcWeixinAuthorization(params: {
   stateDir: string;
-  credentialsDir?: string;
   config: unknown;
-}): { migratedAccountIds: string[] } {
+  readAllowFromStore(accountId: string): Promise<string[]>;
+}): Promise<{ migratedAccountIds: string[] }> {
   const root = asRecord(params.config);
-  const plugins = asRecord(root.plugins);
-  const pluginEntries = asRecord(plugins.entries);
-  if (asRecord(pluginEntries["openclaw-weixin"]).enabled !== true) {
+  if (asRecord(asRecord(asRecord(root.plugins).entries)["openclaw-weixin"]).enabled !== true)
     return { migratedAccountIds: [] };
-  }
-
-  const accountsPath = path.join(params.stateDir, "openclaw-weixin", "accounts.json");
-  if (!fs.existsSync(accountsPath)) return { migratedAccountIds: [] };
-  const accountIds = (() => {
-    try {
-      const parsed: unknown = JSON.parse(fs.readFileSync(accountsPath, "utf8"));
-      if (
-        !Array.isArray(parsed) ||
-        parsed.some((value) => typeof value !== "string" || value.trim().length === 0)
-      ) {
-        throw new Error("account index is invalid");
-      }
-      return parsed as string[];
-    } catch (error) {
-      throw new Error(
-        `MXC WeChat authorization preflight failed: account index is unreadable: ${String(error)}`,
-        { cause: error },
-      );
-    }
-  })();
-
   const channel = asRecord(asRecord(root.channels)["openclaw-weixin"]);
-  const configuredAccounts = asRecord(channel.accounts);
-  const credentialsDir = params.credentialsDir?.trim() || path.join(params.stateDir, "credentials");
-  const migratedAccountIds: string[] = [];
-  const blockedAccountIds: string[] = [];
-
-  for (const accountId of accountIds) {
-    const accountConfig = Object.prototype.hasOwnProperty.call(configuredAccounts, accountId)
-      ? asRecord(configuredAccounts[accountId])
-      : channel;
-    if (accountConfig.enabled === false) continue;
-
-    const allowFromPath = path.join(
-      credentialsDir,
-      `openclaw-weixin-${safeAccountKey(accountId)}-allowFrom.json`,
-    );
-    const allowFrom = readAllowFrom(allowFromPath);
-    const account = readJsonRecord(
-      resolveStoredWindowsNodeMxcWeixinAccountPath(params.stateDir, accountId),
-    );
-    const ownerUserId = typeof account?.userId === "string" ? account.userId.trim() : "";
-    if (allowFrom.length > 0 && (!ownerUserId || allowFrom.includes(ownerUserId))) continue;
-    if (!ownerUserId) {
-      blockedAccountIds.push(accountId);
-      continue;
-    }
-
-    const existing = readJsonRecord(allowFromPath) ?? {};
-    atomicWriteJson(allowFromPath, {
-      ...existing,
-      version: typeof existing.version === "number" ? existing.version : 1,
-      allowFrom: [...allowFrom, ownerUserId],
+  if (
+    channel.accounts !== undefined &&
+    (!channel.accounts || typeof channel.accounts !== "object" || Array.isArray(channel.accounts))
+  )
+    throw new Error("Invalid native WeChat account configuration");
+  if (fs.existsSync(path.join(params.stateDir, "openclaw-weixin", "account-transition.json")))
+    throw new Error("Native WeChat account recovery remains incomplete");
+  const accounts = asRecord(channel.accounts);
+  for (const [id, value] of Object.entries(accounts)) {
+    if (!value || typeof value !== "object" || Array.isArray(value))
+      throw new Error("Invalid native WeChat account entry");
+    if (!/^[a-z0-9._-]{1,160}$/.test(id) || id.includes(".."))
+      throw new Error("Invalid native WeChat account");
+    if (channel.enabled === false || asRecord(value).enabled === false) continue;
+    const allowed = await readWindowsNodeMxcWeixinAllowedSenders({
+      accountId: id,
+      readAllowFromStore: params.readAllowFromStore,
     });
-    migratedAccountIds.push(accountId);
-  }
-
-  if (blockedAccountIds.length > 0) {
-    throw new Error(
-      `MXC WeChat authorization preflight failed: enabled account(s) lack an explicit sender allowlist or stored owner userId: ${blockedAccountIds.join(", ")}`,
+    const account = readJsonRecord(
+      resolveStoredWindowsNodeMxcWeixinAccountPath(params.stateDir, id),
     );
+    const owner = typeof account?.userId === "string" ? account.userId.trim() : "";
+    if (!owner || !allowed.includes(owner))
+      throw new Error(
+        "Native WeChat owner authorization is missing; sign in through the trusted account flow",
+      );
   }
-  return { migratedAccountIds };
+  return { migratedAccountIds: [] };
 }
 
 export function resolveWindowsNodeMxcWeixinMediaRoots(userDataPath: string): {

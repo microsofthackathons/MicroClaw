@@ -1,4 +1,5 @@
 import { createHash } from "node:crypto";
+import childProcess from "node:child_process";
 import fs from "node:fs/promises";
 import { createRequire, registerHooks } from "node:module";
 import path from "node:path";
@@ -52,6 +53,118 @@ const DESKTOP_PATHS = [
   "windows-node/command-consent/exec-approvals.json",
 ];
 const AGENT_PATHS = ["auth-profiles.json", "auth.json", "models.json", "workshop-skills"];
+// These exclusions are anchored at the state root. An explicitly protected
+// workspace, credential file or plugin resource can still live below one.
+const EXCLUDED_STATE_PATHS = [
+  "models",
+  "browser",
+  "_internal",
+  "MicroClawInstaller.exe",
+  "compile-cache",
+  "cache",
+  "logs",
+  "tmp",
+  "tools",
+  "npm",
+  "npm-runtime",
+  "plugin-runtime-deps",
+];
+
+function backupDiagnostic(event) {
+  process.stderr.write(`MICROCLAW_BACKUP_DIAGNOSTIC ${JSON.stringify(event)}\n`);
+}
+
+function formatBackupError(error) {
+  const lines = [];
+  const seen = new Set();
+  function visit(value, label) {
+    if (value === null || typeof value !== "object") {
+      lines.push(`${label}: ${String(value)}`);
+      return;
+    }
+    if (seen.has(value)) {
+      lines.push(`${label}: [already reported]`);
+      return;
+    }
+    seen.add(value);
+    lines.push(`${label}: ${value.stack ?? value.message ?? String(value)}`);
+    const details = {};
+    for (const key of ["code", "errno", "syscall", "path", "status", "signal"]) {
+      if (typeof value[key] === "string" || typeof value[key] === "number")
+        details[key] = value[key];
+    }
+    if (Object.keys(details).length) lines.push(JSON.stringify(details));
+    if (value.cause !== undefined) visit(value.cause, `${label}.cause`);
+    if (Array.isArray(value.errors))
+      value.errors.forEach((child, index) => visit(child, `${label}.errors[${index}]`));
+  }
+  visit(error, "Backup error");
+  return lines.join("\n");
+}
+
+async function withSqliteHeaderProbeDiagnostics(packageDir, callback) {
+  // Observe only the reviewed runtime's header worker, within this helper's
+  // snapshot call. Preserve its arguments, timeout, result and error behavior.
+  const originalSpawnSync = childProcess.spawnSync;
+  const runtimeDist = path.resolve(packageDir, "dist");
+  let batch = 0;
+  childProcess.spawnSync = function (command, args, options) {
+    const headerProbe =
+      command === process.execPath &&
+      Array.isArray(args) &&
+      args.some(
+        (argument) =>
+          typeof argument === "string" &&
+          /^sqlite-header-probe\.worker\.[cm]?js$/.test(path.basename(argument)) &&
+          inside(runtimeDist, path.resolve(argument)),
+      );
+    if (!headerProbe) return Reflect.apply(originalSpawnSync, this, arguments);
+    let pathCount = null;
+    try {
+      const input = JSON.parse(options?.input);
+      if (Array.isArray(input)) pathCount = input.length;
+    } catch {
+      // Logging must not replace the worker's own input validation.
+    }
+    const context = {
+      stage: "sqlite-header-probe",
+      batch: ++batch,
+      pathCount,
+      timeoutMs: options?.timeout ?? null,
+    };
+    backupDiagnostic({ ...context, status: "started" });
+    const started = performance.now();
+    let result;
+    try {
+      result = Reflect.apply(originalSpawnSync, this, arguments);
+    } catch (error) {
+      backupDiagnostic({
+        ...context,
+        status: "failed",
+        elapsedMs: Math.round(performance.now() - started),
+        errorCode: error.code ?? null,
+      });
+      throw error;
+    }
+    backupDiagnostic({
+      ...context,
+      status: result.error || result.status !== 0 ? "failed" : "completed",
+      elapsedMs: Math.round(performance.now() - started),
+      exitCode: result.status,
+      signal: result.signal,
+      errorCode: result.error?.code ?? null,
+      timedOut: result.error?.code === "ETIMEDOUT",
+    });
+    if (result.stderr?.length)
+      process.stderr.write(`SQLite header probe batch ${batch} stderr:\n${result.stderr}\n`);
+    return result;
+  };
+  try {
+    return await callback();
+  } finally {
+    childProcess.spawnSync = originalSpawnSync;
+  }
+}
 
 function inside(root, candidate) {
   const relative = path.relative(root, candidate);
@@ -259,17 +372,54 @@ export async function createLightweightPlan(
         ),
       );
     }
+    const protectedPaths = [
+      ...new Set(
+        [
+          ...(plan.resources.protectedPaths ?? []),
+          ...roots.map((root) => root.sourcePath),
+          ...configRemaps.values(),
+          ...pluginRoots,
+        ].map((sourcePath) => path.resolve(sourcePath)),
+      ),
+    ];
+    const excludedStatePaths = EXCLUDED_STATE_PATHS.map((relative) =>
+      path.join(stateDir, relative),
+    ).filter((excluded) => !protectedPaths.some((root) => inside(root, excluded)));
+    // The native snapshot code reseals its inventory from these data fields.
+    // Use its exclusion/protection policy instead of replacing its traversal,
+    // database ownership, hardlink/WAL checks or integrity checks. Protected
+    // descendants remain reachable; registered core database owners are added
+    // by OpenClaw when it seals each inventory.
     const resources = {
       ...plan.resources,
-      protectedPaths: [...new Set([...(plan.resources.protectedPaths ?? []), ...pluginRoots])],
+      protectedPaths,
+      excludedPaths: [
+        ...new Set([...(plan.resources.excludedPaths ?? []), ...excludedStatePaths]),
+      ].sort((left, right) => right.length - left.length || left.localeCompare(right)),
+      regenerableRoots: [
+        ...plan.resources.regenerableRoots,
+        ...excludedStatePaths.map((sourcePath) => ({
+          kind: "lightweight backup exclusion",
+          sourcePath,
+        })),
+      ],
       pluginResourceRoots: [...new Set([...plan.resources.pluginResourceRoots, ...pluginRoots])],
     };
-    const captured = await adapter.microclawSnapshot({
-      resources,
-      stateDir,
-      tempDir: scratch,
-      onlyConfig: false,
+    backupDiagnostic({
+      stage: "sqlite-discovery-scope",
+      protectedPathCount: protectedPaths.length,
+      excludedStatePaths: excludedStatePaths.map((sourcePath) =>
+        path.relative(stateDir, sourcePath),
+      ),
     });
+    const captured = await withSqliteHeaderProbeDiagnostics(packageDir, () =>
+      adapter.microclawSnapshot({
+        resources,
+        stateDir,
+        tempDir: scratch,
+        onlyConfig: false,
+      }),
+    );
     const { inventory, snapshots } = captured.stateSqliteBackup;
     for (const owner of inventory.coreDatabases) {
       if (owner.role !== "agent") continue;
@@ -377,18 +527,7 @@ export async function createLightweightPlan(
       directories: [...directories].sort(),
       protectedRoots: [...new Set(roots.map((root) => path.resolve(root.sourcePath)))],
       skippedPaths: [...skipped],
-      excluded: [
-        "models",
-        "browser",
-        "_internal",
-        "compile-cache",
-        "cache",
-        "logs",
-        "tmp",
-        "tools",
-        "npm",
-        "runtime and plugin dependencies",
-      ],
+      excluded: [...EXCLUDED_STATE_PATHS, "runtime and plugin dependencies"],
       recoveryNotes: [
         "Lightweight upgrade recovery point, not an official full backup archive.",
         "Do not overwrite live databases or restore approvals/leases without owner validation.",
@@ -417,7 +556,7 @@ if (process.argv[1] && pathToFileURL(path.resolve(process.argv[1])).href === imp
     });
     process.stdout.write(JSON.stringify(result));
   } catch (error) {
-    process.stderr.write(`${error.stack ?? error}\n`);
+    process.stderr.write(`${formatBackupError(error)}\n`);
     process.exitCode = 1;
   }
 }

@@ -6,7 +6,7 @@ OpenClaw's WeChat channel plugin, supporting login authorization via QR code sca
 
 ## Compatibility
 
-This repository maintains upstream **2.4.6** with local **OpenClaw 2026.10.2+** SDK compatibility and MicroClaw patches. This is not a new Tencent npm release, and the original checksummed vendor archives are unchanged.
+This repository maintains upstream **2.4.10** with local **OpenClaw 2026.11.13+** SDK compatibility and MicroClaw patches. This is not a new Tencent npm release, and its upstream release files and repack provenance are recorded in [vendor/README.md](vendor/README.md).
 
 MicroClaw Desktop builds prepare the bundled plugin through `desktop/scripts/prepare-weixin-plugin-resource.mjs`, which overlays this repository's sources, compiles both entry paths, and generates a content-hash manifest. The packaged runtime is pinned to OpenClaw **2026.11.13**. Before starting its managed Gateway, MicroClaw verifies the installed plugin against that manifest and replaces stale content even when the package version is unchanged, without replacing account state.
 
@@ -14,12 +14,16 @@ A source fix reaches new installations and reinstalls only after a new MicroClaw
 
 | Plugin Version | OpenClaw Version       | npm dist-tag | Status      |
 |---------------|------------------------|--------------|-------------|
-| 2.4.6 + MicroClaw patch | >=2026.10.2    | Not published | MicroClaw bundled build |
-| 2.0.x         | >=2026.3.22            | `latest`     | Active      |
-| 1.0.x         | >=2026.1.0 <2026.3.22  | `legacy`     | Maintenance |
+| 2.4.10 + MicroClaw patch | >=2026.11.13    | Not published | MicroClaw bundled build |
 
 > The plugin checks the host version at startup and will refuse to load if the
 > running OpenClaw version is outside the supported range.
+
+## Native account and authorization storage
+
+The MicroClaw patch registers accounts in OpenClaw channel configuration and uses native pairing storage. WeChat tokens and protocol state remain in protected account files. Sign-in, replacement and logout use the local Gateway administrator flow, retaining the single-active-account and MXC constraints.
+
+The installer migrates, verifies and retires legacy `accounts.json` and `*-allowFrom.json` files after creating a recovery point. Do not delete them manually. Once native storage is marked authoritative, stale JSON cannot restore revoked grants. See the [migration implementation](../../docs/reference/weixin-native-state-migration.md).
 
 ## Inbound replies while a turn is waiting
 

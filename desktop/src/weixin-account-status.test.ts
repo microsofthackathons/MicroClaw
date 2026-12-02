@@ -12,7 +12,7 @@ import {
 
 describe("readWeixinAccountStatus", () => {
   let stateDir: string;
-  const indexPath = () => path.join(stateDir, "openclaw-weixin", "accounts.json");
+  const indexPath = () => path.join(stateDir, "openclaw.json");
   const accountPath = (accountId: string) =>
     path.join(stateDir, "openclaw-weixin", "accounts", `${accountId}.json`);
 
@@ -26,7 +26,9 @@ describe("readWeixinAccountStatus", () => {
 
   function writeIndex(value: unknown) {
     fs.mkdirSync(path.dirname(indexPath()), { recursive: true });
-    fs.writeFileSync(indexPath(), JSON.stringify(value));
+    fs.writeFileSync(indexPath(), JSON.stringify({channels:{"openclaw-weixin":{
+      accounts:Array.isArray(value) ? Object.fromEntries(value.map((id) => [id,{}])) : value,
+    }}}));
   }
 
   function writeAccount(accountId: string, value: unknown) {
@@ -64,7 +66,7 @@ describe("readWeixinAccountStatus", () => {
     expect(JSON.stringify(status)).not.toContain("secret-token");
   });
 
-  it("does not claim an identity from a legacy multiple-account index", () => {
+  it("does not claim an identity from a multiple-account configuration", () => {
     writeIndex(["first-im-bot", "second-im-bot"]);
     writeAccount("first-im-bot", { token: "first", userId: "first-owner" });
     writeAccount("second-im-bot", { token: "second", userId: "second-owner" });
@@ -115,7 +117,7 @@ describe("readWeixinAccountStatus", () => {
     expect(readAuthenticatedWeixinWireOwner(stateDir)).toBeNull();
   });
 
-  it("fails closed for an index-only account or unsafe account id", () => {
+  it("fails closed for an registration-only account or unsafe account id", () => {
     writeIndex(["missing-im-bot"]);
     expect(readWeixinAccountStatus(stateDir).invariantState).toBe("invalid");
 

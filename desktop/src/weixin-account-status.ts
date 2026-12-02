@@ -1,7 +1,7 @@
 import fs from "node:fs";
 import path from "node:path";
 
-const SAFE_ACCOUNT_ID_PATTERN = /^[A-Za-z0-9._@-]{1,160}$/;
+const SAFE_ACCOUNT_ID_PATTERN = /^[a-z0-9][a-z0-9_-]{0,63}$/;
 const SAFE_USER_ID_PATTERN = /^[^\p{Cc}\p{Cf}\p{Cs}\p{Zl}\p{Zp}]{1,320}$/u;
 
 export type WeixinAccountInvariantState = "none" | "single" | "multiple" | "invalid";
@@ -39,7 +39,12 @@ export function shouldRevokeWeixinRemoteApprovalOwner(
 function normalizeSafeAccountId(value: unknown): string | null {
   if (typeof value !== "string") return null;
   const accountId = value.trim().toLowerCase();
-  if (!accountId || accountId.includes("..") || !SAFE_ACCOUNT_ID_PATTERN.test(accountId)) {
+  if (
+    !accountId ||
+    accountId.includes("..") ||
+    !SAFE_ACCOUNT_ID_PATTERN.test(accountId) ||
+    ["constructor", "prototype", "__proto__"].includes(accountId)
+  ) {
     return null;
   }
   return accountId;
@@ -55,26 +60,30 @@ function readWeixinAccountState(
   stateDir: string,
   identity: "canonical" | "wire",
 ): WeixinAccountStatus {
-  const indexPath = path.join(stateDir, "openclaw-weixin", "accounts.json");
-  if (!fs.existsSync(indexPath)) {
-    return {
-      loggedIn: false,
-      accountCount: 0,
-      invariantState: "none",
-      currentAccount: null,
-    };
-  }
-
-  let parsed: unknown;
+  const configPath = path.join(stateDir, "openclaw.json");
+  const legacyIndex = path.join(stateDir, "openclaw-weixin", "accounts.json");
+  const pending = path.join(stateDir, "openclaw-weixin", "account-transition.json");
+  let parsed: unknown = [];
   try {
-    parsed = JSON.parse(fs.readFileSync(indexPath, "utf8"));
+    if (fs.existsSync(pending)) throw new Error("WeChat account recovery is pending");
+    const config = fs.existsSync(configPath) ? JSON.parse(fs.readFileSync(configPath, "utf8")) : {};
+    const accounts = config?.channels?.["openclaw-weixin"]?.accounts;
+    if (accounts === undefined && fs.existsSync(legacyIndex))
+      throw new Error("WeChat account migration is required");
+    if (
+      accounts !== undefined &&
+      (!accounts || typeof accounts !== "object" || Array.isArray(accounts))
+    )
+      throw new Error("Invalid native WeChat accounts");
+    parsed = Object.keys(accounts ?? {});
+    if (
+      Object.values(accounts ?? {}).some(
+        (entry) => !entry || typeof entry !== "object" || Array.isArray(entry),
+      )
+    )
+      throw new Error("Invalid native WeChat account entry");
   } catch {
-    return {
-      loggedIn: false,
-      accountCount: 0,
-      invariantState: "invalid",
-      currentAccount: null,
-    };
+    return { loggedIn: false, accountCount: 0, invariantState: "invalid", currentAccount: null };
   }
   if (!Array.isArray(parsed)) {
     return {

@@ -1,18 +1,20 @@
+import { getWeixinNativeState } from "./auth/native-state.js";
+import { recoverWeixinAccountTransition } from "./auth/account-transition.js";
+import { buildChannelConfigSchema } from "openclaw/plugin-sdk/channel-config-schema";
+import { WeixinConfigSchema } from "./config/config-schema.js";
 import path from "node:path";
 
 import type { ChannelPlugin, OpenClawConfig, PluginRuntime } from "openclaw/plugin-sdk/core";
-import { normalizeAccountId } from "openclaw/plugin-sdk/account-id";
 import { resolvePreferredOpenClawTmpDir } from "openclaw/plugin-sdk/temp-path";
 
 import {
   loadWeixinAccount,
   listWeixinAccountIds,
-  listIndexedWeixinAccountIds,
+  listConfiguredWeixinAccountIds,
   isActiveWeixinAccount,
   replaceWeixinAccount,
   disconnectWeixinAccount,
   resolveWeixinAccount,
-  triggerWeixinChannelReload,
   DEFAULT_BASE_URL,
 } from "./auth/accounts.js";
 import type { ResolvedWeixinAccount } from "./auth/accounts.js";
@@ -24,8 +26,10 @@ import {
   restoreContextTokens,
   clearContextTokensForAccount,
 } from "./messaging/inbound.js";
+import { deactivateQuoteStoreAccount, initializeQuoteStore } from "./messaging/quote-store.js";
 import { logger } from "./util/logger.js";
 import {
+  cancelWeixinLogin,
   DEFAULT_ILINK_BOT_TYPE,
   startWeixinLoginWithQr,
   waitForWeixinLogin,
@@ -167,6 +171,7 @@ async function sendWeixinOutbound(params: {
         token: account.token,
         contextToken: params.contextToken,
         isActive: accountStillActive,
+        accountId: account.accountId,
       },
     });
     emitWeixinMessageSent({
@@ -199,18 +204,10 @@ export const weixinPlugin: ChannelPlugin<ResolvedWeixinAccount> = {
     blurb: "getUpdates long-poll upstream, sendMessage downstream; token auth.",
     order: 75,
   },
-  configSchema: {
-    schema: {
-      type: "object",
-      additionalProperties: false,
-      properties: {
-        replyProgressMessages: {
-          type: "boolean",
-          default: true,
-          description: "Send structured tool-call progress messages.",
-        },
-      },
-    },
+  configSchema: buildChannelConfigSchema(WeixinConfigSchema),
+  pairing: {
+    idLabel: "WeChat user ID",
+    normalizeAllowEntry: (entry) => entry.trim(),
   },
   capabilities: {
     chatTypes: ["direct"],
@@ -306,10 +303,7 @@ export const weixinPlugin: ChannelPlugin<ResolvedWeixinAccount> = {
           aLog.debug(`sendMedia: uploading local file ${filePath}`);
         } else {
           aLog.debug(`sendMedia: downloading remote mediaUrl=${mediaUrl.slice(0, 80)}...`);
-          filePath = await downloadRemoteImageToTemp(
-            mediaUrl,
-            LEGACY_MEDIA_OUTBOUND_TEMP_DIR,
-          );
+          filePath = await downloadRemoteImageToTemp(mediaUrl, LEGACY_MEDIA_OUTBOUND_TEMP_DIR);
           aLog.debug(`sendMedia: remote image downloaded to ${filePath}`);
         }
         const contextToken = getContextToken(account.accountId, ctx.to);
@@ -324,6 +318,7 @@ export const weixinPlugin: ChannelPlugin<ResolvedWeixinAccount> = {
               token: account.token,
               contextToken,
               isActive: accountStillActive,
+              accountId: account.accountId,
             },
             cdnBaseUrl: account.cdnBaseUrl,
           });
@@ -357,6 +352,7 @@ export const weixinPlugin: ChannelPlugin<ResolvedWeixinAccount> = {
             token: account.token,
             contextToken,
             isActive: accountStillActive,
+            accountId: account.accountId,
           },
         });
         emitWeixinMessageSent({
@@ -408,6 +404,8 @@ export const weixinPlugin: ChannelPlugin<ResolvedWeixinAccount> = {
         runtime?.log?.(msg);
       };
 
+      await recoverWeixinAccountTransition();
+      const loginRegistration = await getWeixinNativeState().snapshotRegistration?.();
       log(`正在启动...`);
       const startResult: WeixinQrStartResult = await startWeixinLoginWithQr({
         accountId: account.accountId,
@@ -438,20 +436,24 @@ export const weixinPlugin: ChannelPlugin<ResolvedWeixinAccount> = {
         botType: DEFAULT_ILINK_BOT_TYPE,
       });
 
+      const currentRegistration = await getWeixinNativeState().snapshotRegistration?.();
+      if (loginRegistration && currentRegistration?.hash !== loginRegistration.hash)
+        throw new Error("Configuration changed during WeChat login; start a new login");
       if (waitResult.connected && waitResult.botToken && waitResult.accountId) {
         try {
           // Normalize the raw ilink_bot_id (e.g. "hex@im.bot") to a filesystem-safe
           // key (e.g. "hex-im-bot") so account files have no special chars.
-          const replacement = replaceWeixinAccount(
+          const replacement = await replaceWeixinAccount(
             {
-              accountId: normalizeAccountId(waitResult.accountId),
+              accountId: waitResult.accountId,
               token: waitResult.botToken,
               baseUrl: waitResult.baseUrl,
               userId: waitResult.userId ?? "",
+              expectedConfigHash: loginRegistration?.hash,
             },
             clearContextTokensForAccount,
           );
-          const reloadRequested = await triggerWeixinChannelReload();
+          const reloadRequested = replacement.activationRequested !== false;
           writeMicroClawActivationOutcome(reloadRequested ? "reload-requested" : "reload-failed");
           logger.info(
             `auth.login: committed single account=${replacement.accountId} replaced=${replacement.replacedAccounts.length}`,
@@ -513,6 +515,8 @@ export const weixinPlugin: ChannelPlugin<ResolvedWeixinAccount> = {
         throw new Error("weixin not configured: missing token");
       }
 
+      await initializeQuoteStore(ctx.cfg, account.accountId);
+
       ctx.log?.info?.(`[${account.accountId}] starting weixin provider (${DEFAULT_BASE_URL})`);
 
       try {
@@ -561,6 +565,7 @@ export const weixinPlugin: ChannelPlugin<ResolvedWeixinAccount> = {
     stopAccount: async (ctx) => {
       const account = ctx.account;
       const aLog = logger.withAccount(account.accountId);
+      deactivateQuoteStoreAccount(account.accountId);
       if (!account.configured || !account.token?.trim()) {
         aLog.debug(`gateway.stopAccount: skip notifyStop (not configured or no token)`);
         return;
@@ -580,79 +585,122 @@ export const weixinPlugin: ChannelPlugin<ResolvedWeixinAccount> = {
     },
     logoutAccount: async ({ accountId }) =>
       disconnectWeixinAccount(accountId, clearContextTokensForAccount),
-    loginWithQrStart: async ({ accountId, force, verbose }) => {
-      // For re-login: use saved baseUrl from account data; fall back to default for new accounts.
-      const savedBaseUrl = accountId ? loadWeixinAccount(accountId)?.baseUrl?.trim() : "";
-      const result: WeixinQrStartResult = await startWeixinLoginWithQr({
-        accountId: accountId ?? undefined,
-        apiBaseUrl: savedBaseUrl || DEFAULT_BASE_URL,
-        botType: DEFAULT_ILINK_BOT_TYPE,
-        force,
-        verbose,
-      });
-      // Return sessionKey so the client can pass it back in loginWithQrWait.
-      return {
-        qrDataUrl: result.qrcodeUrl,
-        message: result.message,
-        sessionKey: result.sessionKey,
-      } as { qrDataUrl?: string; message: string };
-    },
-    loginWithQrWait: async (params) => {
-      // sessionKey is forwarded by the client after loginWithQrStart (runtime param extension).
-      const sessionKey = (params as { sessionKey?: string }).sessionKey || params.accountId || "";
-      const savedBaseUrl = params.accountId
-        ? loadWeixinAccount(params.accountId)?.baseUrl?.trim()
-        : "";
-      const result: WeixinQrWaitResult = await waitForWeixinLogin({
-        sessionKey,
-        apiBaseUrl: savedBaseUrl || DEFAULT_BASE_URL,
-        timeoutMs: params.timeoutMs,
-        polling: true,
-      });
-      if (result.alreadyConnected) {
-        const accountIds = listIndexedWeixinAccountIds();
-        if (accountIds.length === 1 && isActiveWeixinAccount(accountIds[0])) {
-          return { connected: true, accountId: accountIds[0], message: result.message };
-        }
-      }
-
-      if (result.connected && result.botToken && result.accountId) {
-        try {
-          const replacement = replaceWeixinAccount(
-            {
-              accountId: normalizeAccountId(result.accountId),
-              token: result.botToken,
-              baseUrl: result.baseUrl,
-              userId: result.userId ?? "",
-            },
-            clearContextTokensForAccount,
-          );
-          result.accountId = replacement.accountId;
-          logger.info(
-            `loginWithQrWait: committed single account=${replacement.accountId} replaced=${replacement.replacedAccounts.length}`,
-          );
-        } catch (err) {
-          logger.error(`loginWithQrWait: failed to save account data err=${String(err)}`);
-          throw err;
-        }
-      }
-
-      return {
-        connected: result.connected,
-        message: result.message,
-        accountId: result.accountId,
-        pending: result.pending === true,
-        expired: result.expired === true,
-        cancelled: result.cancelled === true,
-        qrDataUrl: result.qrDataUrl,
-      } as {
-        connected: boolean;
-        message: string;
-        pending?: boolean;
-        expired?: boolean;
-        cancelled?: boolean;
-        qrDataUrl?: string;
-      };
-    },
   },
 };
+
+export interface NativeWeixinQrParams {
+  accountId?: string;
+  force?: boolean;
+  verbose?: boolean;
+  timeoutMs?: number;
+  sessionKey?: string;
+  assertCurrent?: () => void;
+}
+const qrConfigurations = new Map<string, string | null>();
+
+// Native account registration changes config deliberately; do not expose this
+// transaction through Core's immutable-config web.login callbacks.
+export const weixinNativeQrLogin = {
+  loginWithQrStart: async ({ accountId, force, verbose, assertCurrent }: NativeWeixinQrParams) => {
+    await recoverWeixinAccountTransition();
+    const registration = await getWeixinNativeState().snapshotRegistration?.();
+    assertCurrent?.();
+    // For re-login: use saved baseUrl from account data; fall back to default for new accounts.
+    const savedBaseUrl = accountId ? loadWeixinAccount(accountId)?.baseUrl?.trim() : "";
+    const result: WeixinQrStartResult = await startWeixinLoginWithQr({
+      accountId: accountId ?? undefined,
+      apiBaseUrl: savedBaseUrl || DEFAULT_BASE_URL,
+      botType: DEFAULT_ILINK_BOT_TYPE,
+      force,
+      verbose,
+    });
+    try {
+      assertCurrent?.();
+    } catch (error) {
+      cancelWeixinLogin(result.sessionKey);
+      throw error;
+    }
+    if (qrConfigurations.size >= 16) {
+      const oldest = qrConfigurations.keys().next().value;
+      if (oldest) {
+        cancelWeixinLogin(oldest);
+        qrConfigurations.delete(oldest);
+      }
+    }
+    qrConfigurations.set(result.sessionKey, registration?.hash ?? null);
+    // Return sessionKey so the client can pass it back in loginWithQrWait.
+    return {
+      qrDataUrl: result.qrcodeUrl,
+      message: result.message,
+      sessionKey: result.sessionKey,
+    };
+  },
+  loginWithQrWait: async (params: NativeWeixinQrParams) => {
+    // sessionKey is forwarded by the client after loginWithQrStart (runtime param extension).
+    const sessionKey = (params as { sessionKey?: string }).sessionKey || params.accountId || "";
+    if (!qrConfigurations.has(sessionKey))
+      throw new Error("The native WeChat login session is no longer current");
+    const expectedConfigHash = qrConfigurations.get(sessionKey)!;
+    params.assertCurrent?.();
+    const savedBaseUrl = params.accountId
+      ? loadWeixinAccount(params.accountId)?.baseUrl?.trim()
+      : "";
+    const result: WeixinQrWaitResult = await waitForWeixinLogin({
+      sessionKey,
+      apiBaseUrl: savedBaseUrl || DEFAULT_BASE_URL,
+      timeoutMs: params.timeoutMs,
+      polling: true,
+    });
+    params.assertCurrent?.();
+    if (result.connected || !result.pending) qrConfigurations.delete(sessionKey);
+    const currentRegistration = await getWeixinNativeState().snapshotRegistration?.();
+    if (currentRegistration && currentRegistration.hash !== expectedConfigHash)
+      throw new Error("Configuration changed during WeChat login; start a new login");
+    if (result.alreadyConnected) {
+      const accountIds = listConfiguredWeixinAccountIds();
+      if (accountIds.length === 1 && isActiveWeixinAccount(accountIds[0])) {
+        return { connected: true, accountId: accountIds[0], message: result.message };
+      }
+    }
+
+    let activationRequested: boolean | undefined;
+    if (result.connected && result.botToken && result.accountId) {
+      try {
+        const replacement = await replaceWeixinAccount(
+          {
+            accountId: result.accountId,
+            token: result.botToken,
+            baseUrl: result.baseUrl,
+            userId: result.userId ?? "",
+            expectedConfigHash,
+          },
+          clearContextTokensForAccount,
+        );
+        result.accountId = replacement.accountId;
+        activationRequested = replacement.activationRequested;
+        logger.info(
+          `loginWithQrWait: committed single account=${replacement.accountId} replaced=${replacement.replacedAccounts.length}`,
+        );
+      } catch (err) {
+        logger.error(`loginWithQrWait: failed to save account data err=${String(err)}`);
+        throw err;
+      }
+    }
+
+    return {
+      connected: result.connected,
+      message: result.message,
+      accountId: result.accountId,
+      ...(activationRequested !== undefined ? { activationRequested } : {}),
+      pending: result.pending === true,
+      expired: result.expired === true,
+      cancelled: result.cancelled === true,
+      qrDataUrl: result.qrDataUrl,
+    };
+  },
+};
+
+export function cancelNativeWeixinQrLogin(sessionKey: string): void {
+  qrConfigurations.delete(sessionKey);
+  cancelWeixinLogin(sessionKey);
+}

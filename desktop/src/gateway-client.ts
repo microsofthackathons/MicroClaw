@@ -727,7 +727,7 @@ export class GatewayClient {
     force?: boolean;
     timeoutMs?: number;
   }): Promise<{ qrDataUrl?: string; message: string; sessionKey?: string }> {
-    return this.request("web.login.start", { ...params, channel: "openclaw-weixin" });
+    return this.request("weixin.login.start", { ...params, channel: "openclaw-weixin" });
   }
 
   /** Wait for WeChat QR scan result (long-poll). */
@@ -739,14 +739,14 @@ export class GatewayClient {
     connected: boolean;
     message: string;
     accountId?: string;
-    activationReloadRequested?: boolean;
+    activationRequested?: boolean;
     pending?: boolean;
     expired?: boolean;
     cancelled?: boolean;
     qrDataUrl?: string;
   }> {
     return this.request(
-      "web.login.wait",
+      "weixin.login.wait",
       { ...params, channel: "openclaw-weixin" },
       (params.timeoutMs ?? WS_REQUEST_TIMEOUT_MS) + WS_REQUEST_TIMEOUT_MS,
     );

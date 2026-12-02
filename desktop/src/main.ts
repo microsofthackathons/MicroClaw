@@ -1158,7 +1158,9 @@ async function beginWindowsNodeMxcWeixinAccountChange(
       !isManagedGatewayProcessAlive()
     )
       throw new Error("The managed MXC runtime changed during the WeChat account change");
-    assertWeixinLoginConfigUnchanged(config, readConfig());
+    assertWeixinLoginConfigUnchanged(config, readConfig(), {
+      allowNativeAccountRegistration: true,
+    });
     assertWeixinLoginConfigUnchanged(folders, getWindowsNodeMxcFolderPolicy());
   };
   const lease = windowsNodeMxcLifecycleOperations.acquire<void>(
@@ -1348,6 +1350,14 @@ async function waitForWeixinConnection(params: {
             );
         }
         if (!login && !weixinQrCancellation && !result.connected && !result.pending) {
+          await resumeWeixinAfterQr(gateway, connection);
+        }
+        if (
+          !login &&
+          !weixinQrCancellation &&
+          result.connected &&
+          result.activationRequested === false
+        ) {
           await resumeWeixinAfterQr(gateway, connection);
         }
         if (result.connected || !result.pending) weixinMutations.qrConnected(qrEpoch);
@@ -7104,8 +7114,30 @@ function connectGatewayWs(): void {
         { durable: false },
       );
     },
-    onConnected: () => {
+    onConnected: async () => {
       if (gwClient !== client || explicitQuitRequested || gatewayStopPromise) return;
+      if (
+        fs.existsSync(
+          path.join(getOpenClawStateDir(), "openclaw-weixin", "account-transition.json"),
+        )
+      ) {
+        try {
+          await client.request("weixin.account.recover", {}, 120_000);
+          if (gwClient !== client || explicitQuitRequested || gatewayStopPromise) return;
+          const resumed = await client.weixinResumeAfterLogin();
+          if (!resumed.resumed) throw new Error("Recovered WeChat account could not resume");
+        } catch (error) {
+          console.error(
+            "[weixin] Interrupted native account change could not be recovered:",
+            error,
+          );
+          await failClosedWindowsNodeMxc("WeChat account recovery remains incomplete").catch(
+            () => {},
+          );
+          return;
+        }
+        if (gwClient !== client || explicitQuitRequested || gatewayStopPromise) return;
+      }
       systemApprovals.connect();
       console.log("[gateway-ws] connected");
       currentGatewayStartupTiming?.connected(gatewayGenerationId);
@@ -8575,7 +8607,10 @@ function registerIpcHandlers(): void {
     const pausedByMxc =
       requestedEnabled && isWindowsNodeMxcDesired() && !isApplicationIngressReady();
     const effectiveEnabled = requestedEnabled && !pausedByMxc;
-    const installed = !!config?.plugins?.installs?.["openclaw-weixin"];
+    // Managed payload presence is independent of the retired plugins.installs config key.
+    const installed = fs.existsSync(
+      path.join(getOpenClawStateDir(), "extensions", "openclaw-weixin", "microclaw-runtime.json"),
+    );
     const accountStatus = readWeixinAccountStatus(getOpenClawStateDir());
     const runtime = await readWeixinRuntimeStatus();
     const connection =
@@ -8950,8 +8985,8 @@ function registerIpcHandlers(): void {
           const connection = gateway.connectionGeneration;
           requestIssued = true;
           const response = await gateway.request<{ cleared?: boolean; loggedOut?: boolean }>(
-            "channels.logout",
-            { channel: "openclaw-weixin", accountId },
+            "weixin.account.disconnect",
+            { accountId },
             10_000,
           );
           guard?.assertWaiting();
@@ -9809,7 +9844,28 @@ const applicationStartup = app.whenReady().then(async () => {
   if (explicitQuitRequested) return;
   logStartupTiming("app-ready");
   if (process.argv.includes(INSTALLER_RUNTIME_ARGUMENT)) {
-    app.exit(await prepareInstallerRuntime(prepareBundledOpenClawDir));
+    app.exit(
+      await prepareInstallerRuntime(async (timing) => {
+        const runtimeRoot = await prepareBundledOpenClawDir(timing);
+        if (runtimeRoot && process.argv.includes("--prepare-installer-weixin")) {
+          const weixin = convergeWeixinPluginRuntime({
+            bundledPluginRoot: resolveBundledWeixinPluginRoot(
+              app.isPackaged,
+              process.resourcesPath,
+            ),
+            stateDir: getOpenClawStateDir(),
+            hostPackageDir: path.join(runtimeRoot, "node_modules", "openclaw"),
+          });
+          console.log(
+            `MICROCLAW_INSTALLER_WEIXIN ${JSON.stringify({
+              ...weixin,
+              nativeAccountStorageVersion: 1,
+            })}`,
+          );
+        }
+        return runtimeRoot;
+      }),
+    );
     return;
   }
   if (!settingsStore.has("language")) {

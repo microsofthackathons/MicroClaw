@@ -101,7 +101,7 @@ describe("WeChat account mutation versus MXC activation", () => {
     expect(disconnect).toContain('await beginWindowsNodeMxcWeixinAccountChange("disconnect")');
     expect(disconnect).toContain("guard ? () => guard.assertWaiting()");
     expect(disconnect.indexOf("weixinMutations.run(")).toBeLessThan(
-      disconnect.indexOf('"channels.logout"'),
+      disconnect.indexOf('"weixin.account.disconnect"'),
     );
     const wait = source.slice(
       source.indexOf("async function waitForWeixinConnection"),

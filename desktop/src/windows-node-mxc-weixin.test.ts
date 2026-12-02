@@ -83,119 +83,73 @@ describe("Windows Node MXC WeChat lifecycle", () => {
     expect(environment).toEqual({ UNRELATED: "preserved" });
   });
 
-  it("migrates a stored owner id and accepts explicit allowlists for enabled accounts", () => {
-    const root = fs.mkdtempSync(path.join(os.tmpdir(), "microclaw-weixin-auth-"));
+  it("uses native grants and never repairs them from a stored owner or legacy file", async () => {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), "microclaw-weixin-native-auth-"));
     roots.push(root);
-    const accountsDir = path.join(root, "openclaw-weixin", "accounts");
-    const credentialsDir = path.join(root, "credentials");
+    const accountsDir = path.join(root, "openclaw-weixin/accounts");
     fs.mkdirSync(accountsDir, { recursive: true });
-    fs.mkdirSync(credentialsDir, { recursive: true });
-    fs.writeFileSync(
-      path.join(root, "openclaw-weixin", "accounts.json"),
-      JSON.stringify(["owner-im-bot", "paired-im-bot", "disabled-im-bot"]),
-    );
+    const credentialsDir = path.join(root, "credentials");
+    fs.mkdirSync(credentialsDir);
     fs.writeFileSync(
       path.join(accountsDir, "owner-im-bot.json"),
-      JSON.stringify({ userId: "owner@im.wechat" }),
+      JSON.stringify({ token: "token", userId: "owner@im.wechat" }),
     );
-    fs.writeFileSync(
-      path.join(credentialsDir, "openclaw-weixin-owner-im-bot-allowFrom.json"),
-      JSON.stringify({ version: 1, allowFrom: ["existing@im.wechat"] }),
-    );
-    fs.writeFileSync(
-      path.join(credentialsDir, "openclaw-weixin-paired-im-bot-allowFrom.json"),
-      JSON.stringify({ version: 1, allowFrom: ["paired@im.wechat"] }),
-    );
-
-    expect(
+    const legacy = path.join(credentialsDir, "openclaw-weixin-owner-im-bot-allowFrom.json");
+    const original = JSON.stringify({ version: 1, allowFrom: ["owner@im.wechat"] });
+    fs.writeFileSync(legacy, original);
+    const config = {
+      plugins: { entries: { "openclaw-weixin": { enabled: true } } },
+      channels: { "openclaw-weixin": { accounts: { "owner-im-bot": {} } } },
+    };
+    await expect(
       preflightWindowsNodeMxcWeixinAuthorization({
         stateDir: root,
-        credentialsDir,
-        config: {
-          plugins: { entries: { "openclaw-weixin": { enabled: true } } },
-          channels: {
-            "openclaw-weixin": {
-              accounts: { "disabled-im-bot": { enabled: false } },
-            },
-          },
-        },
+        config,
+        readAllowFromStore: async () => [],
       }),
-    ).toEqual({ migratedAccountIds: ["owner-im-bot"] });
-    expect(
-      JSON.parse(
-        fs.readFileSync(
-          path.join(credentialsDir, "openclaw-weixin-owner-im-bot-allowFrom.json"),
-          "utf8",
-        ),
-      ),
-    ).toMatchObject({
-      version: 1,
-      allowFrom: ["existing@im.wechat", "owner@im.wechat"],
-    });
-    expect(
-      readWindowsNodeMxcWeixinAllowedSenders({
+    ).rejects.toThrow("Native WeChat owner authorization is missing");
+    expect(fs.readFileSync(legacy, "utf8")).toBe(original);
+    await expect(
+      preflightWindowsNodeMxcWeixinAuthorization({
         stateDir: root,
-        credentialsDir,
-        accountId: "owner-im-bot",
+        config,
+        readAllowFromStore: async () => ["owner@im.wechat"],
       }),
-    ).toEqual(["existing@im.wechat", "owner@im.wechat"]);
-    expect(fs.readdirSync(credentialsDir).some((name) => name.endsWith(".tmp"))).toBe(false);
+    ).resolves.toEqual({ migratedAccountIds: [] });
+    expect(fs.readFileSync(legacy, "utf8")).toBe(original);
   });
 
-  it("resolves legacy account filenames without weakening explicit sender allowlists", () => {
+  it("resolves legacy credential aliases without treating them as authorization", async () => {
     const root = fs.mkdtempSync(path.join(os.tmpdir(), "microclaw-weixin-legacy-"));
     roots.push(root);
-    const accountsDir = path.join(root, "openclaw-weixin", "accounts");
-    fs.mkdirSync(accountsDir, { recursive: true });
-    const legacyPath = path.join(accountsDir, "owner@im.wechat.json");
-    fs.writeFileSync(legacyPath, JSON.stringify({ userId: "owner@im.wechat" }));
-
-    expect(resolveStoredWindowsNodeMxcWeixinAccountPath(root, "owner-im-wechat")).toBe(legacyPath);
-    expect(
+    const directory = path.join(root, "openclaw-weixin/accounts");
+    fs.mkdirSync(directory, { recursive: true });
+    const legacy = path.join(directory, "owner@im.wechat.json");
+    fs.writeFileSync(legacy, JSON.stringify({ userId: "owner@im.wechat" }));
+    expect(resolveStoredWindowsNodeMxcWeixinAccountPath(root, "owner-im-wechat")).toBe(legacy);
+    await expect(
       readWindowsNodeMxcWeixinAllowedSenders({
-        stateDir: root,
         accountId: "owner-im-wechat",
+        readAllowFromStore: async () => [],
       }),
-    ).toEqual([]);
+    ).resolves.toEqual([]);
   });
 
-  it("allows ingress reattestation after the last WeChat account is disconnected", () => {
+  it("accepts an empty native account map after disconnect", async () => {
     const root = fs.mkdtempSync(path.join(os.tmpdir(), "microclaw-weixin-disconnected-"));
     roots.push(root);
-    fs.mkdirSync(path.join(root, "openclaw-weixin"), { recursive: true });
-    fs.writeFileSync(path.join(root, "openclaw-weixin", "accounts.json"), "[]");
-
-    expect(
+    const config = {
+      plugins: { entries: { "openclaw-weixin": { enabled: true } } },
+      channels: { "openclaw-weixin": { accounts: {} } },
+    };
+    await expect(
       preflightWindowsNodeMxcWeixinAuthorization({
         stateDir: root,
-        config: {
-          plugins: { entries: { "openclaw-weixin": { enabled: true } } },
+        config,
+        readAllowFromStore: async () => {
+          throw new Error("No account should be read");
         },
       }),
-    ).toEqual({ migratedAccountIds: [] });
-  });
-
-  it("blocks ingress release when an enabled account has no explicit sender identity", () => {
-    const root = fs.mkdtempSync(path.join(os.tmpdir(), "microclaw-weixin-auth-"));
-    roots.push(root);
-    const accountsDir = path.join(root, "openclaw-weixin", "accounts");
-    fs.mkdirSync(accountsDir, { recursive: true });
-    fs.writeFileSync(
-      path.join(root, "openclaw-weixin", "accounts.json"),
-      JSON.stringify(["unknown-im-bot"]),
-    );
-    fs.writeFileSync(
-      path.join(accountsDir, "unknown-im-bot.json"),
-      JSON.stringify({ token: "token-without-owner" }),
-    );
-
-    expect(() =>
-      preflightWindowsNodeMxcWeixinAuthorization({
-        stateDir: root,
-        config: {
-          plugins: { entries: { "openclaw-weixin": { enabled: true } } },
-        },
-      }),
-    ).toThrow(/unknown-im-bot/);
+    ).resolves.toEqual({ migratedAccountIds: [] });
   });
 });
