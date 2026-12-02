@@ -87,13 +87,20 @@ describe("MXC model and plugin configuration boundary", () => {
       plugins: { entries: { "github-copilot": { enabled: true } } },
       meta: {
         lastTouchedVersion: "2026.10.10",
-        migrations: { modelPolicyAllowlist: true, utilityModelSeparation: true },
+        migrations: {
+          modelPolicyAllowlist: true,
+          utilityModelSeparation: true,
+          skillWorkshopPlugin: true,
+          skillLibraryToolSplit: true,
+        },
       },
     };
     expect(() => assertWindowsNodeMxcModelOrPluginChange(before, after)).not.toThrow();
     expect(after.meta.migrations).toEqual({
       modelPolicyAllowlist: true,
       utilityModelSeparation: true,
+      skillWorkshopPlugin: true,
+      skillLibraryToolSplit: true,
     });
     expect(() =>
       assertWindowsNodeMxcModelOrPluginChange(before, {
@@ -112,6 +119,46 @@ describe("MXC model and plugin configuration boundary", () => {
       "Other Gateway configuration remains locked",
     );
   });
+
+  it.each([
+    ["skillWorkshopPlugin", false],
+    ["skillWorkshopPlugin", "true"],
+    ["skillWorkshopPlugin", null],
+    ["skillLibraryToolSplit", false],
+    ["skillLibraryToolSplit", "true"],
+    ["skillLibraryToolSplit", null],
+  ] as const)("rejects an invalid skill migration marker %s: %j", (name, marker) => {
+    expect(() =>
+      assertWindowsNodeMxcModelOrPluginChange(config(), {
+        ...config(),
+        plugins: { entries: { "github-copilot": { enabled: true } } },
+        meta: { migrations: { [name]: marker } },
+      }),
+    ).toThrow("Other Gateway configuration remains locked");
+  });
+
+  it.each(["skillWorkshopPlugin", "skillLibraryToolSplit"])(
+    "keeps existing %s values and actual policy changes inside the guarded boundary",
+    (marker) => {
+      const migrated = { ...config(), meta: { migrations: { [marker]: true } } };
+      expect(() =>
+        assertWindowsNodeMxcModelOrPluginChange(
+          { ...config(), meta: { migrations: { [marker]: false } } },
+          migrated,
+        ),
+      ).toThrow("Other Gateway configuration remains locked");
+      expect(() => assertWindowsNodeMxcModelOrPluginChange(migrated, config())).toThrow(
+        "Other Gateway configuration remains locked",
+      );
+      expect(() =>
+        assertWindowsNodeMxcModelOrPluginChange(config(), {
+          ...migrated,
+          plugins: { entries: { "github-copilot": { enabled: true } } },
+          tools: { exec: { host: "gateway" } },
+        }),
+      ).toThrow("Other Gateway configuration remains locked");
+    },
+  );
 
   it("allows unrestricted plugin configuration changes alongside model updates", () => {
     const before = {
@@ -253,7 +300,12 @@ describe("MXC model update transaction", () => {
         ...config(),
         plugins: { entries: { "github-copilot": { enabled: true } } },
         meta: {
-          migrations: { modelPolicyAllowlist: true, utilityModelSeparation: true },
+          migrations: {
+            modelPolicyAllowlist: true,
+            utilityModelSeparation: true,
+            skillWorkshopPlugin: true,
+            skillLibraryToolSplit: true,
+          },
         },
       });
       return "selected";

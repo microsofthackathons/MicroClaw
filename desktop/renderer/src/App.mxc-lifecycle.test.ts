@@ -654,15 +654,52 @@ describe("App MXC loading gate with the real Gateway store", () => {
       const setEnabled = vi
         .spyOn(window.openclaw.windowsNodeMxc, "setEnabled")
         .mockResolvedValue(status);
+      const restart = vi.spyOn(window.openclaw.gateway, "restart").mockResolvedValue(undefined);
       wrapper.findComponent(GatewayLoading).vm.$emit(action);
       await flushPromises();
-      expect(setEnabled).toHaveBeenCalledExactlyOnceWith({ enabled: action === "retry" });
+      if (action === "retry") {
+        expect(restart).toHaveBeenCalledExactlyOnceWith({ reason: "startup-retry" });
+        expect(setEnabled).not.toHaveBeenCalled();
+      } else {
+        expect(setEnabled).toHaveBeenCalledExactlyOnceWith({ enabled: false });
+        expect(restart).not.toHaveBeenCalled();
+      }
       expect(gateway.readinessEpoch).toBe(epoch);
       expect(chat.wsConnected).toBe(connected);
       expect(gateway.ready).toBe(false);
       expect(wrapper.findComponent(GatewayLoading).exists()).toBe(true);
     },
   );
+
+  it("retries a stopped locked Gateway without changing the configured containment mode", async () => {
+    const { gateway, chat } = await mountReadyApp();
+    gateway.resetReady();
+    chat.wsConnected = false;
+    status = { ...status, requestedMode: "full", desiredEnabled: true, effectiveEnabled: false };
+    emitPhase("locked", "Contained smoke timed out");
+    await flushPromises();
+    const setEnabled = vi
+      .spyOn(window.openclaw.windowsNodeMxc, "setEnabled")
+      .mockRejectedValue(
+        new Error("Wait for the managed Gateway and Windows node to become ready"),
+      );
+    const restart = vi
+      .spyOn(window.openclaw.gateway, "restart")
+      .mockRejectedValueOnce(new Error("Readiness still unavailable"))
+      .mockResolvedValue(undefined);
+    wrapper.findComponent(GatewayLoading).vm.$emit("retry");
+    await flushPromises();
+    expect(restart).toHaveBeenCalledExactlyOnceWith({ reason: "startup-retry" });
+    expect(setEnabled).not.toHaveBeenCalled();
+    expect(gateway.ready).toBe(false);
+    expect(chat.wsConnected).toBe(false);
+    expect(gateway.lastError).toContain("Readiness still unavailable");
+    expect(status.requestedMode).toBe("full");
+    wrapper.findComponent(GatewayLoading).vm.$emit("retry");
+    await flushPromises();
+    expect(restart).toHaveBeenCalledTimes(2);
+    expect(gateway.ready).toBe(false);
+  });
 
   it.each([
     "Wait for the managed Gateway startup or restart to finish",

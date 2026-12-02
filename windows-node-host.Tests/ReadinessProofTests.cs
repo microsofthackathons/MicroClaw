@@ -37,10 +37,10 @@ public sealed class ReadinessProofTests
 
         Assert.Equal("execution", validated.ProbeKind);
         Assert.Equal(
-            "5418872bcea032cc306dc751f879db4842ed0d7afca7c777c15fa28f6439558c",
+            "e1a0616a026ca7cc356acc1f775d2d23324578d83cb3cf0df7564c04b707c7b5",
             validated.PlanSha256);
         Assert.Equal(
-            "e50c01fe2ff92f1a0ba2e66a7b75cae83a17e8bd6b3a76cb3a5d388ec40d9c31",
+            "3b1c700b479eeb82833f06d75570166c35f748ce1325f39a2f2c724f01a363d4",
             proof.Signature);
         Assert.Equal("readiness-proof-replayed", replay.Code);
     }

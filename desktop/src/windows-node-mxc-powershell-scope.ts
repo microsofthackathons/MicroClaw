@@ -9,8 +9,11 @@ import {
 
 export const POWERSHELL_FILESYSTEM_SCOPE_CONTRACT = "microclaw.powershell-filesystem-scope.v1";
 export const POWERSHELL_FILESYSTEM_SCOPE_MARKER = "[void]'microclaw.powershell-filesystem-scope.";
+// Implicit Management module discovery can stall in an isolated scratch CWD.
+// Load the inbox module directly; keep the same folder policy and fail closed.
 export const POWERSHELL_FILESYSTEM_BOOTSTRAP =
-  "try{New-PSDrive -Name MicroClawCwd -PSProvider FileSystem -Root ([Environment]::CurrentDirectory) -Scope Script -ErrorAction Stop|Out-Null;" +
+  "try{Import-Module -Name ([Environment]::SystemDirectory+'\\WindowsPowerShell\\v1.0\\Modules\\Microsoft.PowerShell.Management\\Microsoft.PowerShell.Management.psd1') -ErrorAction Stop;" +
+  "New-PSDrive -Name MicroClawCwd -PSProvider FileSystem -Root ([Environment]::CurrentDirectory) -Scope Script -ErrorAction Stop|Out-Null;" +
   "Set-Location -LiteralPath 'MicroClawCwd:\\' -ErrorAction Stop}" +
   "catch{[Console]::Error.WriteLine('MicroClaw PowerShell filesystem initialization failed; command not executed.');exit 125};";
 export const POWERSHELL_FILESYSTEM_INITIALIZER =
