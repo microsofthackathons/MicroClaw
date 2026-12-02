@@ -32,19 +32,22 @@ describe("desktop startup order", () => {
     const source = readFileSync(resolve(process.cwd(), "src/main.ts"), "utf8");
     const lifecycle = source.slice(source.indexOf("const applicationStartup = app.whenReady()"));
     const preparation = lifecycle.indexOf("process.argv.includes(INSTALLER_RUNTIME_ARGUMENT)");
-    const exit = lifecycle.indexOf(
-      "app.exit(await prepareInstallerRuntime(prepareBundledOpenClawDir))",
-    );
+    const exit = lifecycle.indexOf("await prepareInstallerRuntime(");
+    const bundledPlugins = lifecycle.indexOf("prepareInstallerBundledPlugins(");
     expect(preparation).toBeGreaterThan(-1);
     expect(exit).toBeGreaterThan(preparation);
-    expect(lifecycle.slice(exit, lifecycle.indexOf("if (!settingsStore.has"))).toContain("return;");
+    expect(bundledPlugins).toBeGreaterThan(exit);
+    const installerBranch = lifecycle.slice(exit, lifecycle.indexOf("if (!settingsStore.has"));
+    expect(installerBranch).toContain("prepareBundledOpenClawDir(timing)");
+    expect(installerBranch).toContain("INSTALLER_BUNDLED_PLUGINS_ARGUMENT");
+    expect(installerBranch).toContain("return;");
     for (const action of [
       "validateInstallerOwnedUpgrade(",
       "registerIpcHandlers()",
       "const initialWindow = createMainWindow()",
       "startApplicationServices().catch",
     ]) {
-      expect(lifecycle.indexOf(action)).toBeGreaterThan(exit);
+      expect(lifecycle.indexOf(action)).toBeGreaterThan(bundledPlugins);
     }
   });
 

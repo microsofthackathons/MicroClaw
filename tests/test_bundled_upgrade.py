@@ -390,6 +390,41 @@ class BundledUpgradeTests(unittest.TestCase):
         self.assertEqual((plugin / "dist/index.js").read_text(), "old-plugin")
         self.assertEqual((plugin / "package.json").read_text(), '{"version":"old"}')
 
+    def test_failed_migration_removes_new_bundled_todo_plugin_and_keeps_previous(self):
+        tx = self.transaction()
+        self.snapshot(tx)
+        old_todo = self.state / f"bundled-plugins/microclaw-todos-{'1' * 64}"
+        new_todo_name = f"microclaw-todos-{'2' * 64}"
+        new_todo = self.state / "bundled-plugins" / new_todo_name
+        self.write(old_todo / "package.json", '{"peerDependencies":{"openclaw":"2026.10.10"}}')
+
+        tx.replace("bundled-plugin", new_todo_name, None)
+        self.write(new_todo / "package.json", '{"peerDependencies":{"openclaw":"2026.11.13"}}')
+
+        tx.rollback()
+        self.assertTrue(old_todo.is_dir())
+        self.assertFalse(new_todo.exists())
+
+    def test_commit_cleans_up_previous_bundled_todo_backup(self):
+        tx = self.transaction()
+        self.snapshot(tx)
+        todo_name = f"microclaw-todos-{'3' * 64}"
+        todo_dir = self.state / "bundled-plugins" / todo_name
+        self.write(todo_dir / "package.json", '{"version":"old"}')
+        tx.replace("bundled-plugin", todo_name, None)
+        self.write(todo_dir / "package.json", '{"version":"new"}')
+        tx.save("validating", validated=True)
+        self.assertEqual(tx.commit(), [])
+        self.assertEqual((todo_dir / "package.json").read_text(), '{"version":"new"}')
+        self.assertFalse((tx.backup_dir / "bundled-plugins" / todo_name).exists())
+
+    def test_unrecognized_bundled_plugin_targets_are_refused(self):
+        tx = self.transaction()
+        self.snapshot(tx)
+        for name in ("../evil", "microclaw-todos", "microclaw-todos-short", "other-plugin"):
+            with self.subTest(name=name), self.assertRaises(ValueError):
+                tx.replace("bundled-plugin", name, None)
+
 
 if __name__ == "__main__":
     unittest.main()

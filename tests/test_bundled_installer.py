@@ -1,3 +1,4 @@
+import hashlib
 import json
 import os
 import shutil
@@ -8,8 +9,36 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import Mock, patch
 
+from deployer.lightweight_backup import BACKUP_SCOPE, create_lightweight_archive
 from deployer.openclaw_version import OPENCLAW_TARGET_VERSION
 from deployer.windows_setup import WindowsSetup
+
+
+def _todo_plugin_bundle(host_version: str, extra_js: str = "") -> dict[str, str]:
+    return {
+        "package.json": json.dumps(
+            {
+                "name": "@microclaw/todos",
+                "version": "0.1.0",
+                "peerDependencies": {"openclaw": host_version},
+                "openclaw": {"extensions": ["./index.mjs"]},
+            }
+        ),
+        "openclaw.plugin.json": json.dumps({"id": "microclaw-todos"}),
+        "index.mjs": f"// todos {host_version}\n{extra_js}",
+        "store.mjs": "// store\n",
+    }
+
+
+def _stage_todo_plugin(source: Path, state_dir: Path) -> tuple[Path, str]:
+    fingerprint = WindowsSetup._verify_todo_plugin_source(source)
+    destination = state_dir / "bundled-plugins" / f"microclaw-todos-{fingerprint}"
+    if destination.exists():
+        shutil.rmtree(destination)
+    destination.mkdir(parents=True, exist_ok=True)
+    for name in ("package.json", "openclaw.plugin.json", "index.mjs", "store.mjs"):
+        shutil.copy2(source / name, destination / name)
+    return destination, fingerprint
 
 
 class BundledInstallerTests(unittest.TestCase):
@@ -74,6 +103,8 @@ class BundledInstallerTests(unittest.TestCase):
                     }
                 ),
             )
+            for relative, content in _todo_plugin_bundle(OPENCLAW_TARGET_VERSION).items():
+                archive.writestr(f"resources/microclaw-todos/{relative}", content)
         self.setup._find_local_desktop_zip = Mock(return_value=self.archive)
         self.setup._desktop_install_is_current = Mock(return_value=False)
         self.addCleanup(self.close_transaction)
@@ -96,11 +127,9 @@ class BundledInstallerTests(unittest.TestCase):
             )
             (package / "openclaw.mjs").write_text("entry")
             (self.runtime / ".microclaw-version").write_text("fixture-cache")
-            return SimpleNamespace(
-                returncode=0,
-                stdout="MICROCLAW_INSTALLER_RUNTIME "
-                + json.dumps({"runtimeRoot": str(self.runtime)})
-                + "\nMICROCLAW_INSTALLER_WEIXIN "
+            lines = [
+                "MICROCLAW_INSTALLER_RUNTIME " + json.dumps({"runtimeRoot": str(self.runtime)}),
+                "MICROCLAW_INSTALLER_WEIXIN "
                 + json.dumps(
                     {
                         "nativeAccountStorageVersion": 1,
@@ -108,6 +137,27 @@ class BundledInstallerTests(unittest.TestCase):
                         "treeSha256": "a" * 64,
                     }
                 ),
+            ]
+            if "--prepare-installer-bundled-plugins" in command:
+                todo_root, todo_fp = _stage_todo_plugin(
+                    self.desktop / "resources/microclaw-todos", self.state
+                )
+                lines.append(
+                    "MICROCLAW_INSTALLER_BUNDLED_PLUGINS "
+                    + json.dumps(
+                        {
+                            "microclawTodos": {
+                                "id": "microclaw-todos",
+                                "runtimeRoot": str(todo_root),
+                                "fingerprint": todo_fp,
+                                "hostVersion": OPENCLAW_TARGET_VERSION,
+                            },
+                        }
+                    )
+                )
+            return SimpleNamespace(
+                returncode=0,
+                stdout="\n".join(lines),
                 stderr="",
             )
         if command[-2:] == ["config", "validate"]:
@@ -207,6 +257,242 @@ class BundledInstallerTests(unittest.TestCase):
         self.assertTrue(self.setup.prepare_openclaw_upgrade())
         self.assertFalse(self.setup.install_desktop_client())
         self.assertFalse((self.desktop / "MicroClawDesktop.exe").exists())
+        self.assertTrue(self.setup.rollback_openclaw_upgrade())
+
+    def _seed_existing_10_10_install(self, config_payload: dict) -> Path:
+        old_todo_src = self.root / "old-todo"
+        for relative, content in _todo_plugin_bundle("2026.10.10").items():
+            target = old_todo_src / relative
+            target.parent.mkdir(parents=True, exist_ok=True)
+            target.write_text(content, encoding="utf-8")
+        old_todo_hash = hashlib.sha256()
+        for name in ("package.json", "openclaw.plugin.json", "index.mjs", "store.mjs"):
+            old_todo_hash.update(name.encode("utf-8"))
+            old_todo_hash.update((old_todo_src / name).read_bytes())
+        old_todo = self.state / "bundled-plugins" / f"microclaw-todos-{old_todo_hash.hexdigest()}"
+        shutil.copytree(old_todo_src, old_todo)
+
+        self.state.mkdir(parents=True, exist_ok=True)
+        config_path = self.state / "openclaw.json"
+        config_path.write_text(json.dumps(config_payload, indent=2), encoding="utf-8")
+
+        package = self.runtime / "node_modules/openclaw"
+        package.mkdir(parents=True, exist_ok=True)
+        (package / "package.json").write_text(
+            json.dumps({"name": "openclaw", "version": "2026.10.10"}), encoding="utf-8"
+        )
+        (package / "openclaw.mjs").write_text("old-entry", encoding="utf-8")
+        self.setup._detect_openclaw_installation = Mock(
+            return_value=SimpleNamespace(
+                version="2026.10.10",
+                prefix=self.runtime,
+                package_dir=package,
+                entry_path=package / "openclaw.mjs",
+                shim_paths=(),
+            )
+        )
+
+        def fake_lightweight_backup(transaction, _source, _node, _env):
+            plan = transaction.backup_dir / "plan.json"
+            plan.write_text(
+                json.dumps(
+                    {
+                        "scope": BACKUP_SCOPE,
+                        "verifiedSqlite": True,
+                        "sourceVersion": "2026.10.10",
+                        "stateDir": str(self.state),
+                        "desktopDir": str(transaction.user_data),
+                        "workspaceDirs": [],
+                        "directories": [],
+                        "protectedRoots": [str(config_path)],
+                        "entries": [
+                            {
+                                "sourcePath": str(config_path),
+                                "stagedPath": str(config_path),
+                                "kind": "config",
+                            }
+                        ],
+                    }
+                ),
+                encoding="utf-8",
+            )
+            create_lightweight_archive(
+                plan,
+                transaction.archive,
+                state_dir=self.state,
+                desktop_dir=transaction.user_data,
+                source_version="2026.10.10",
+                progress=Mock(),
+            )
+            transaction.save(
+                "backed-up",
+                archiveSha256=transaction.archive_digest(),
+                backupScope=BACKUP_SCOPE,
+            )
+
+        self.setup._create_lightweight_upgrade_backup = Mock(side_effect=fake_lightweight_backup)
+        self.setup._run_weixin_native_migration = Mock(
+            return_value={
+                "contract": "microclaw.weixin-native-migration.v1",
+                "requiresDoctor": False,
+                "verified": True,
+            }
+        )
+        return old_todo
+
+    def test_cross_version_upgrade_stages_todo_plugin_updates_load_paths_and_commits(self):
+        custom_plugin = str(self.root / "custom-plugin")
+        old_todo = self._seed_existing_10_10_install({"gateway": {"mode": "local"}})
+        config_path = self.state / "openclaw.json"
+        config_path.write_text(
+            json.dumps(
+                {
+                    "gateway": {"mode": "local"},
+                    "plugins": {
+                        "entries": {
+                            "microclaw-todos": {"enabled": True},
+                        },
+                        "load": {"paths": [str(old_todo), custom_plugin]},
+                    },
+                },
+                indent=2,
+            ),
+            encoding="utf-8",
+        )
+
+        self.assertTrue(self.setup.prepare_openclaw_upgrade())
+        self.assertTrue(self.setup.install_desktop_client())
+
+        helper_cmd = self.setup._run.call_args_list[0].args[0]
+        self.assertIn("--prepare-installer-bundled-plugins", helper_cmd)
+
+        observed_before_doctor = {}
+
+        def check_before_doctor(_tx, _installed, _env):
+            current_cfg = json.loads(config_path.read_text(encoding="utf-8"))
+            observed_before_doctor["paths"] = list(current_cfg["plugins"]["load"]["paths"])
+            todo_path = Path(current_cfg["plugins"]["load"]["paths"][0])
+            observed_before_doctor["todo_peer"] = json.loads(
+                (todo_path / "package.json").read_text(encoding="utf-8")
+            )["peerDependencies"]["openclaw"]
+
+        with patch.object(
+            self.setup, "_validate_bundled_migration", side_effect=check_before_doctor
+        ):
+            self.assertTrue(self.setup.begin_openclaw_upgrade_validation())
+
+        expected_todo_fp = WindowsSetup._verify_todo_plugin_source(
+            self.desktop / "resources/microclaw-todos"
+        )
+        expected_todo = self.state / "bundled-plugins" / f"microclaw-todos-{expected_todo_fp}"
+        self.assertEqual(
+            observed_before_doctor["paths"],
+            [str(expected_todo), custom_plugin],
+        )
+        self.assertEqual(observed_before_doctor["todo_peer"], OPENCLAW_TARGET_VERSION)
+        self.assertTrue(self.setup.commit_openclaw_upgrade())
+
+    def test_failed_migration_rolls_back_todo_plugin_and_load_paths(self):
+        old_todo = self._seed_existing_10_10_install({"gateway": {"mode": "local"}})
+        config_path = self.state / "openclaw.json"
+        config_path.write_text(
+            json.dumps(
+                {
+                    "gateway": {"mode": "local"},
+                    "plugins": {
+                        "entries": {
+                            "microclaw-todos": {"enabled": True},
+                        },
+                        "load": {"paths": [str(old_todo)]},
+                    },
+                },
+                indent=2,
+            ),
+            encoding="utf-8",
+        )
+        self.assertTrue(self.setup.prepare_openclaw_upgrade())
+        self.assertTrue(self.setup.install_desktop_client())
+
+        expected_todo_fp = WindowsSetup._verify_todo_plugin_source(
+            self.desktop / "resources/microclaw-todos"
+        )
+        new_todo = self.state / "bundled-plugins" / f"microclaw-todos-{expected_todo_fp}"
+        self.assertTrue(new_todo.is_dir())
+
+        with patch.object(
+            self.setup, "_validate_bundled_migration", side_effect=RuntimeError("doctor failed")
+        ):
+            self.assertFalse(self.setup.begin_openclaw_upgrade_validation())
+        self.assertTrue(self.setup.rollback_openclaw_upgrade())
+
+        self.assertTrue(old_todo.is_dir())
+        self.assertFalse(new_todo.exists())
+        restored_cfg = json.loads(config_path.read_text(encoding="utf-8"))
+        self.assertEqual(restored_cfg["plugins"]["load"]["paths"], [str(old_todo)])
+
+    def test_disabled_todo_plugin_preserves_policy_while_updating_stale_load_paths(self):
+        old_todo = self._seed_existing_10_10_install({"gateway": {"mode": "local"}})
+        config_path = self.state / "openclaw.json"
+        config_path.write_text(
+            json.dumps(
+                {
+                    "gateway": {"mode": "local"},
+                    "plugins": {
+                        "entries": {
+                            "microclaw-todos": {"enabled": False},
+                        },
+                        "load": {"paths": [str(old_todo)]},
+                    },
+                },
+                indent=2,
+            ),
+            encoding="utf-8",
+        )
+        self.assertTrue(self.setup.prepare_openclaw_upgrade())
+        self.assertTrue(self.setup.install_desktop_client())
+
+        expected_todo_fp = WindowsSetup._verify_todo_plugin_source(
+            self.desktop / "resources/microclaw-todos"
+        )
+        new_todo = self.state / "bundled-plugins" / f"microclaw-todos-{expected_todo_fp}"
+        updated_cfg = json.loads(config_path.read_text(encoding="utf-8"))
+        self.assertEqual(updated_cfg["plugins"]["load"]["paths"], [str(new_todo)])
+        self.assertEqual(updated_cfg["plugins"]["entries"]["microclaw-todos"], {"enabled": False})
+
+    def test_post_doctor_bundled_todo_mutation_fails_validation(self):
+        self.assertTrue(self.setup.prepare_openclaw_upgrade())
+        self.assertTrue(self.setup.install_desktop_client())
+        tx = self.setup._bundled_upgrade
+        tx.data["sourceVersion"] = "2026.10.10"
+        expected_todo_fp = WindowsSetup._verify_todo_plugin_source(
+            self.desktop / "resources/microclaw-todos"
+        )
+        todo_dir = self.state / "bundled-plugins" / f"microclaw-todos-{expected_todo_fp}"
+
+        def tamper(_tx, _installed, _env):
+            (todo_dir / "index.mjs").write_text("// tampered\n", encoding="utf-8")
+
+        with patch.object(self.setup, "_validate_bundled_migration", side_effect=tamper):
+            self.assertFalse(self.setup.begin_openclaw_upgrade_validation())
+        self.assertNotEqual(tx.data["phase"], "committed")
+
+    def test_missing_bundled_plugins_receipt_fails_desktop_preparation(self):
+        self.assertTrue(self.setup.prepare_openclaw_upgrade())
+        original_helper = self.run_helper
+
+        def helper_without_bundled_receipt(command, **kwargs):
+            result = original_helper(command, **kwargs)
+            lines = [
+                line
+                for line in result.stdout.splitlines()
+                if not line.startswith("MICROCLAW_INSTALLER_BUNDLED_PLUGINS ")
+            ]
+            return SimpleNamespace(
+                returncode=result.returncode, stdout="\n".join(lines), stderr=result.stderr
+            )
+
+        self.setup._run.side_effect = helper_without_bundled_receipt
+        self.assertFalse(self.setup.install_desktop_client())
         self.assertTrue(self.setup.rollback_openclaw_upgrade())
 
 

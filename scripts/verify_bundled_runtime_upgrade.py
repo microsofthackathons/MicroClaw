@@ -201,6 +201,32 @@ def seed(args, root):
         raise ValueError("Baseline archive has the wrong core version")
     workspace = state / "workspace"
     workspace.mkdir(exist_ok=True)
+    plugins_allow: list[str] = []
+    plugins_entries: dict[str, dict] = {}
+    plugins_load_paths: list[str] = []
+    seeded_bundled_plugins: dict[str, str] = {}
+
+    baseline_todos = desktop / "resources" / "microclaw-todos"
+    if baseline_todos.is_dir():
+        todo_hash = hashlib.sha256()
+        for name in ("package.json", "openclaw.plugin.json", "index.mjs", "store.mjs"):
+            todo_hash.update(name.encode("utf-8"))
+            todo_hash.update((baseline_todos / name).read_bytes())
+        installed_todos = state / "bundled-plugins" / f"microclaw-todos-{todo_hash.hexdigest()}"
+        installed_todos.mkdir(parents=True, exist_ok=True)
+        for name in ("package.json", "openclaw.plugin.json", "index.mjs", "store.mjs"):
+            shutil.copy2(baseline_todos / name, installed_todos / name)
+        plugins_allow.append("microclaw-todos")
+        plugins_entries["microclaw-todos"] = {"enabled": True}
+        plugins_load_paths.append(str(installed_todos))
+        seeded_bundled_plugins["microclaw-todos"] = str(installed_todos)
+
+    plugins_config: dict = {"allow": plugins_allow}
+    if plugins_entries:
+        plugins_config["entries"] = plugins_entries
+    if plugins_load_paths:
+        plugins_config["load"] = {"paths": plugins_load_paths}
+
     config = {
         "gateway": {
             "mode": "local",
@@ -213,12 +239,14 @@ def seed(args, root):
             "entries": {"main": {}},
             "defaults": {"workspace": str(workspace)},
         },
-        "plugins": {"allow": []},
+        "plugins": plugins_config,
         "skills": {"allowBundled": []},
         "tools": {"deny": ["*"]},
         "cron": {"enabled": False},
     }
     (state / "openclaw.json").write_text(json.dumps(config), encoding="utf-8")
+    info["seededBundledPlugins"] = seeded_bundled_plugins
+    (root / "fixture-info.json").write_text(json.dumps(info, indent=2), encoding="utf-8")
     samples = {
         "workspace/USER.md": "Preserve the synthetic workspace",
         "credentials/fixture.json": '{"synthetic":true}',
@@ -256,6 +284,32 @@ def verify_files(root):
     for relative, sha in expected.items():
         if digest(state / relative) != sha:
             raise RuntimeError(f"Protected fixture changed: {relative}")
+
+
+def verify_bundled_plugins(root, expected_version):
+    state = root / "home/.openclaw"
+    info = json.loads((root / "fixture-info.json").read_text(encoding="utf-8"))
+    seeded = info.get("seededBundledPlugins") or {}
+    if not seeded:
+        return
+    config = json.loads((state / "openclaw.json").read_text(encoding="utf-8"))
+    load_paths = config.get("plugins", {}).get("load", {}).get("paths") or []
+    if "microclaw-todos" in seeded:
+        todo_paths = [
+            Path(item)
+            for item in load_paths
+            if Path(item).parent.resolve() == (state / "bundled-plugins").resolve()
+            and Path(item).name.startswith("microclaw-todos-")
+        ]
+        if len(todo_paths) != 1:
+            raise RuntimeError(f"Expected 1 microclaw-todos load path, found {todo_paths!r}")
+        peer = json.loads((todo_paths[0] / "package.json").read_text(encoding="utf-8"))[
+            "peerDependencies"
+        ]["openclaw"]
+        if peer != expected_version:
+            raise RuntimeError(
+                f"microclaw-todos peerDependencies.openclaw={peer!r}, expected {expected_version!r}"
+            )
 
 
 def upgrade(args, root):
@@ -352,6 +406,7 @@ def upgrade(args, root):
             if not setup.commit_openclaw_upgrade():
                 raise RuntimeError("Installer transaction did not commit")
         verify_files(root)
+        verify_bundled_plugins(root, expected)
         run(
             [
                 info["node"],
