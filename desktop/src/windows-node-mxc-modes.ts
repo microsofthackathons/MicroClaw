@@ -52,7 +52,7 @@ export interface WindowsNodeMxcModeAvailability {
 
 export function migrateWindowsNodeMxcSelection(
   value: unknown,
-  legacyDesiredEnabled?: boolean,
+  legacyDesiredEnabled = false,
 ): WindowsNodeMxcSelection {
   if (isRecord(value) && value.version === WINDOWS_NODE_MXC_SELECTION_VERSION) {
     const requestedMode = value.requestedMode;
@@ -67,7 +67,7 @@ export function migrateWindowsNodeMxcSelection(
 
   return {
     version: WINDOWS_NODE_MXC_SELECTION_VERSION,
-    requestedMode: legacyDesiredEnabled === false ? "off" : "full",
+    requestedMode: legacyDesiredEnabled ? "full" : "off",
     limitedFilesystemAcknowledgedAt: null,
   };
 }

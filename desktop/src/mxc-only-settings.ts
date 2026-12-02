@@ -45,7 +45,7 @@ export function migrateMxcOnlySecuritySettings<T extends Record<string, unknown>
         ? true
         : typeof settings.sandboxEnabled === "boolean"
           ? settings.sandboxEnabled
-          : undefined,
+          : false,
     ),
     windowsNodeMxcFolders: {
       rw: folderPaths(current ? current.rw : settings.sandboxUserDirsRW, "rw"),

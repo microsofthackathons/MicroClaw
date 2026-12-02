@@ -65,11 +65,18 @@ describe("MXC-only security settings", () => {
     ).toBe("full");
   });
 
-  it("defaults a fresh installation to MXC sandboxing", () => {
+  it("leaves MXC off for a fresh installation until the user enables it", () => {
     expect(migrateMxcOnlySecuritySettings({})).toMatchObject({
-      windowsNodeMxcSelection: { requestedMode: "full" },
+      windowsNodeMxcSelection: { requestedMode: "off" },
       windowsNodeMxcFolders: { rw: [], ro: [] },
     });
+  });
+
+  it("keeps a legacy disabled sandbox off during migration", () => {
+    expect(
+      migrateMxcOnlySecuritySettings({ sandboxEnabled: false }).windowsNodeMxcSelection
+        .requestedMode,
+    ).toBe("off");
   });
 
   it.each([

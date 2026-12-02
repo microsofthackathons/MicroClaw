@@ -25,6 +25,19 @@ const probeFor = (tier: string, extra: Record<string, unknown> = {}) =>
   );
 
 describe("Windows Node MXC containment modes", () => {
+  it("defaults an unset selection to Off when no legacy enablement is present", () => {
+    expect(migrateWindowsNodeMxcSelection(undefined)).toEqual({
+      version: 1,
+      requestedMode: "off",
+      limitedFilesystemAcknowledgedAt: null,
+    });
+    expect(migrateWindowsNodeMxcSelection(undefined, false)).toEqual({
+      version: 1,
+      requestedMode: "off",
+      limitedFilesystemAcknowledgedAt: null,
+    });
+  });
+
   it("migrates a remembered enabled legacy setting conservatively to Full", () => {
     expect(migrateWindowsNodeMxcSelection(undefined, true)).toEqual({
       version: 1,
