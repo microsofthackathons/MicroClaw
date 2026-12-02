@@ -63,10 +63,10 @@ describe("Windows Node MXC internal readiness proof", () => {
       policyFingerprint: "a".repeat(64),
       nodeId: "b".repeat(64),
       probeKind: "execution",
-      planSha256: "5418872bcea032cc306dc751f879db4842ed0d7afca7c777c15fa28f6439558c",
+      planSha256: "e1a0616a026ca7cc356acc1f775d2d23324578d83cb3cf0df7564c04b707c7b5",
       issuedAtUnixMs: 1_735_689_600_000,
       expiresAtUnixMs: 1_735_689_600_000 + WINDOWS_NODE_MXC_READINESS_PROOF_TTL_MS,
-      signature: "e50c01fe2ff92f1a0ba2e66a7b75cae83a17e8bd6b3a76cb3a5d388ec40d9c31",
+      signature: "3b1c700b479eeb82833f06d75570166c35f748ce1325f39a2f2c724f01a363d4",
     });
   });
 

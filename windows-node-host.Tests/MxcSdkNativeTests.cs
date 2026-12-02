@@ -41,9 +41,10 @@ public sealed class MxcSdkNativeTests
     }
 
     [Theory(SkipUnless = nameof(NativeAvailable), Skip = "Requires a verified native SDK and isolated test scratch.")]
-    [InlineData(true)]
-    [InlineData(false)]
-    public async Task ReadinessProbeCanLaunchAChildFromScratchAndApprovedFolders(bool isolatedScratch)
+    [InlineData(true, true)]
+    [InlineData(false, true)]
+    [InlineData(true, false)]
+    public async Task ReadinessProbeCanLaunchAChildFromScratchAndApprovedFolders(bool isolatedScratch, bool approveRoot)
     {
         var root = Directory.CreateDirectory(Path.Combine(
             Environment.GetEnvironmentVariable("MICROCLAW_MXC_NATIVE_TEST_SCRATCH")!,
@@ -52,7 +53,7 @@ public sealed class MxcSdkNativeTests
         var consentDir = Directory.CreateDirectory(Path.Combine(root, "consent")).FullName;
         var policy = new HostPolicy
         {
-            ApprovedRoots = [new(cwd, FolderAccess.ReadWrite)],
+            ApprovedRoots = approveRoot ? [new(cwd, FolderAccess.ReadWrite)] : [],
             RequestedStrength = "full", EffectiveTier = "base-container", NetworkAllowed = false,
         };
         var context = MxcSdkRunner.CreateExecutor(policy, Path.Combine(consentDir, "approvals.json"));
@@ -64,30 +65,30 @@ public sealed class MxcSdkNativeTests
             {
                 Argv = ReadinessProbeContract.Probes["execution"],
                 Cwd = isolatedScratch ? null : cwd,
-                TimeoutMs = 20_000,
+                TimeoutMs = 15_000,
             }, TestContext.Current.CancellationToken);
             await executor.WaitForOwnedOperationsAsync(TestContext.Current.CancellationToken);
             context.Processes.AssertSettled();
             Assert.Equal(NodeToolExecutionMode.Sandbox, result.ExecutionMode);
+            Assert.False(result.TimedOut, "The fixed readiness probe exceeded the production 15-second deadline.");
             Assert.True(result.ExitCode == 0, result.Stderr);
             Assert.Contains("MICROCLAW_MXC_EXECUTION_OK", result.Stdout);
 
             if (isolatedScratch)
             {
                 var hostname = Path.Combine(Environment.SystemDirectory, "hostname.exe");
-                var bootstrap = "New-PSDrive -Name MicroClawCwd -PSProvider FileSystem -Root ([Environment]::CurrentDirectory) " +
-                    "-Scope Script -ErrorAction Stop | Out-Null; Set-Location -LiteralPath 'MicroClawCwd:\\' " +
-                    $"-ErrorAction Stop; & '{hostname}'";
+                var bootstrap = PowerShellFilesystemScope.Bootstrap + $" & '{hostname}'";
                 var documented = await runner.RunAsync(new CommandRequest
                 {
                     Argv = [Path.Combine(Environment.SystemDirectory, "cmd.exe"), "/d", "/s", "/c",
                         $"powershell.exe -NoProfile -Command \"{bootstrap}\""],
                     Cwd = null,
-                    TimeoutMs = 20_000,
+                    TimeoutMs = 15_000,
                 }, TestContext.Current.CancellationToken);
                 await executor.WaitForOwnedOperationsAsync(TestContext.Current.CancellationToken);
                 context.Processes.AssertSettled();
                 Assert.Equal(NodeToolExecutionMode.Sandbox, documented.ExecutionMode);
+                Assert.False(documented.TimedOut);
                 Assert.True(documented.ExitCode == 0, documented.Stderr);
                 Assert.False(string.IsNullOrWhiteSpace(documented.Stdout));
             }

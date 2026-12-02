@@ -333,19 +333,19 @@ async function warmThenMarkConnected() {
 }
 
 async function handleRetry() {
-  if (windowsNodeMxcStatus.value?.desiredEnabled ?? lastKnownWindowsNodeMxcDesired.value) {
-    try {
-      const status = await window.openclaw.windowsNodeMxc.setEnabled({ enabled: true });
-      if (status) applyWindowsNodeMxcStatus(status);
-      else void refreshWindowsNodeMxcDisplayStatus();
-    } catch (error) {
-      gateway.addLog(`[error] ${error instanceof Error ? error.message : String(error)}`);
-    }
-    return;
+  const withContainment =
+    windowsNodeMxcStatus.value?.desiredEnabled ?? lastKnownWindowsNodeMxcDesired.value;
+  if (!withContainment) {
+    gateway.resetReady();
+    chatStore.wsConnected = false;
   }
-  gateway.resetReady();
-  chatStore.wsConnected = false;
-  await window.openclaw.gateway.restart({ reason: "startup-retry" });
+  try {
+    // Failed readiness deliberately stops the Gateway. A live mode change cannot
+    // recover it; restart preserves the selected mode and repeats its attestations.
+    await window.openclaw.gateway.restart({ reason: "startup-retry" });
+  } catch (error) {
+    gateway.addLog(`[error] ${error instanceof Error ? error.message : String(error)}`);
+  }
 }
 
 async function disableWindowsNodeMxc() {
