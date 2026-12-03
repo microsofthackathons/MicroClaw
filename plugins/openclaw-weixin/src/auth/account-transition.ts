@@ -308,6 +308,7 @@ export async function transitionWeixinAccount(params: {
         throw new AggregateError(
           [error, recoveryError],
           "WeChat account recovery is pending; delivery remains blocked",
+          { cause: recoveryError },
         );
       }
       throw error;

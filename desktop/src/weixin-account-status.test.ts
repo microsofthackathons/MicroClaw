@@ -26,9 +26,18 @@ describe("readWeixinAccountStatus", () => {
 
   function writeIndex(value: unknown) {
     fs.mkdirSync(path.dirname(indexPath()), { recursive: true });
-    fs.writeFileSync(indexPath(), JSON.stringify({channels:{"openclaw-weixin":{
-      accounts:Array.isArray(value) ? Object.fromEntries(value.map((id) => [id,{}])) : value,
-    }}}));
+    fs.writeFileSync(
+      indexPath(),
+      JSON.stringify({
+        channels: {
+          "openclaw-weixin": {
+            accounts: Array.isArray(value)
+              ? Object.fromEntries(value.map((id) => [id, {}]))
+              : value,
+          },
+        },
+      }),
+    );
   }
 
   function writeAccount(accountId: string, value: unknown) {

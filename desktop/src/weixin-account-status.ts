@@ -63,7 +63,7 @@ function readWeixinAccountState(
   const configPath = path.join(stateDir, "openclaw.json");
   const legacyIndex = path.join(stateDir, "openclaw-weixin", "accounts.json");
   const pending = path.join(stateDir, "openclaw-weixin", "account-transition.json");
-  let parsed: unknown = [];
+  let parsed: unknown;
   try {
     if (fs.existsSync(pending)) throw new Error("WeChat account recovery is pending");
     const config = fs.existsSync(configPath) ? JSON.parse(fs.readFileSync(configPath, "utf8")) : {};
