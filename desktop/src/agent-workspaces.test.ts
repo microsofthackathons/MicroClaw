@@ -155,6 +155,59 @@ describe("managed agent workspaces", () => {
     expect(planAgentWorkspaces(plan.config, state, home, {}).changed).toBe(false);
   });
 
+  it("shares the canonical workspace when synthesizing an alias for an implicit-workspace agent", () => {
+    const { home, state, parent } = fixture();
+    const legacyWorkspace = path.join(state, "workspace");
+    write(path.join(legacyWorkspace, "office-artisan", "MEMORY.md"), "artisan memory");
+    const config: AgentRosterConfig = {
+      agents: {
+        ownership: "explicit",
+        defaults: { workspace: legacyWorkspace },
+        entries: {
+          main: { skills: [] },
+          "office-artisan": { skills: [] },
+        },
+      },
+    };
+    ensureAgentPersonasConfig(config, state);
+    const plan = planAgentWorkspaces(config, state, home, {});
+    materializeAgentWorkspaces(plan);
+    const entries = new Map(
+      readAgentRoster(plan.config.agents).map(({ id, config: entry }) => [id, entry]),
+    );
+    expect(entries.get("office-artisan")?.workspace).toBe(path.join(parent, "office-artisan"));
+    expect(entries.get("painter")?.workspace).toBe(path.join(parent, "office-artisan"));
+    expect(fs.readFileSync(path.join(parent, "office-artisan", "MEMORY.md"), "utf8")).toBe(
+      "artisan memory",
+    );
+    expect(ensureAgentPersonasConfig(plan.config, state).changed).toBe(false);
+    expect(planAgentWorkspaces(plan.config, state, home, {}).changed).toBe(false);
+  });
+
+  it("keeps synthesized aliases on the canonical agent's custom default workspace", () => {
+    const { home, state } = fixture();
+    const custom = path.join(home, "Custom");
+    const config: AgentRosterConfig = {
+      agents: {
+        ownership: "explicit",
+        defaults: { workspace: custom },
+        entries: {
+          main: { skills: [] },
+          "office-artisan": { skills: [] },
+        },
+      },
+    };
+    ensureAgentPersonasConfig(config, state);
+    const plan = planAgentWorkspaces(config, state, home, {});
+    const entries = new Map(
+      readAgentRoster(plan.config.agents).map(({ id, config: entry }) => [id, entry]),
+    );
+    expect(entries.get("office-artisan")?.workspace).toBe(path.join(custom, "office-artisan"));
+    expect(entries.get("painter")?.workspace).toBe(path.join(custom, "office-artisan"));
+    expect(plan.workspaces).toEqual([]);
+    expect(ensureAgentPersonasConfig(plan.config, state).changed).toBe(false);
+  });
+
   it("gives a subsequently added catalog agent its own directory without moving existing agents", () => {
     const { home, state, parent } = fixture();
     const config: AgentRosterConfig = {};
