@@ -6,23 +6,28 @@ import {
   validateChatAttachments,
   type ChatAttachment,
 } from "./chat-attachments";
+import {
+  decodeInboundMediaReference,
+  isAttachmentPathSegment,
+  isStagedAttachmentPath,
+} from "./attachment-reference";
 
 export { sanitizeAttachmentFileName } from "./chat-attachments";
 
 export interface OpenAttachmentRequest extends ChatAttachment {
   mediaPath?: string;
+  fallbackMediaPath?: string;
 }
 
 export function resolveInboundMediaPath(stateDir: string, mediaPath: string): string {
   const inboundDir = path.resolve(stateDir, "media", "inbound");
-  const uriMatch = /^media:\/\/inbound\/([^/?#]+)$/i.exec(mediaPath);
   let candidate: string;
-  if (uriMatch) {
-    const fileName = decodeURIComponent(uriMatch[1]);
-    if (!fileName || path.basename(fileName) !== fileName) {
+  if (/^media:\/\//i.test(mediaPath)) {
+    const parts = decodeInboundMediaReference(mediaPath);
+    if (!parts) {
       throw new Error("Invalid inbound media filename");
     }
-    candidate = path.resolve(inboundDir, fileName);
+    candidate = path.resolve(inboundDir, ...parts);
   } else if (path.isAbsolute(mediaPath)) {
     candidate = path.resolve(mediaPath);
   } else {
@@ -34,7 +39,7 @@ export function resolveInboundMediaPath(stateDir: string, mediaPath: string): st
     !relativePath ||
     path.isAbsolute(relativePath) ||
     relativePath.startsWith(`..${path.sep}`) ||
-    path.basename(relativePath) !== relativePath
+    !relativePath.split(path.sep).every(isAttachmentPathSegment)
   ) {
     throw new Error("Inbound media path escaped its root");
   }
@@ -43,26 +48,72 @@ export function resolveInboundMediaPath(stateDir: string, mediaPath: string): st
 
 export async function resolveInboundMediaFile(
   stateDir: string,
-  mediaPath: string,
+  reference: unknown,
+  workspaceDirs: readonly string[] = [],
 ): Promise<string> {
-  const mediaFile = resolveInboundMediaPath(stateDir, mediaPath);
-  const inboundDir = path.resolve(stateDir, "media", "inbound");
-  const [realInboundDir, realMediaFile] = await Promise.all([
-    realpath(inboundDir),
-    realpath(mediaFile),
-  ]);
-  if (!realMediaFile.startsWith(`${realInboundDir}${path.sep}`)) {
-    throw new Error("Inbound media file escaped its root");
+  const refs =
+    typeof reference === "string"
+      ? [reference]
+      : reference && typeof reference === "object"
+        ? [
+            (reference as OpenAttachmentRequest).mediaPath,
+            (reference as OpenAttachmentRequest).fallbackMediaPath,
+          ]
+        : [];
+  let firstError: unknown;
+  for (const mediaPath of [...new Set(refs)]) {
+    if (typeof mediaPath !== "string") continue;
+    try {
+      let baseDir = stateDir;
+      let mediaFile: string;
+      try {
+        mediaFile = resolveInboundMediaPath(stateDir, mediaPath);
+      } catch (error) {
+        // Workspace authority comes from main-process configuration, never the request.
+        const workspace =
+          path.isAbsolute(mediaPath) &&
+          workspaceDirs.find((directory) =>
+            isStagedAttachmentPath(
+              path.relative(path.join(directory, "media", "inbound"), mediaPath).split(path.sep),
+            ),
+          );
+        if (!workspace) throw error;
+        baseDir = workspace;
+        mediaFile = path.resolve(mediaPath);
+      }
+      const inboundDir = path.resolve(baseDir, "media", "inbound");
+      const [realBaseDir, realInboundDir, realMediaFile] = await Promise.all([
+        realpath(baseDir),
+        realpath(inboundDir),
+        realpath(mediaFile),
+      ]);
+      const within = (root: string, file: string) => {
+        const relative = path.relative(root, file);
+        return (
+          Boolean(relative) &&
+          !path.isAbsolute(relative) &&
+          relative !== ".." &&
+          !relative.startsWith(`..${path.sep}`)
+        );
+      };
+      if (!within(realBaseDir, realInboundDir) || !within(realInboundDir, realMediaFile)) {
+        throw new Error("Inbound media file escaped its root");
+      }
+      if (!(await stat(realMediaFile)).isFile())
+        throw new Error("Inbound media reference is not a file");
+      return realMediaFile;
+    } catch (error) {
+      firstError ??= error;
+    }
   }
-  const mediaStat = await stat(realMediaFile);
-  if (!mediaStat.isFile()) throw new Error("Inbound media reference is not a file");
-  return realMediaFile;
+  throw firstError ?? new Error("Invalid inbound media reference");
 }
 
 export async function prepareAttachmentForOpen(
   request: unknown,
   tempDir: string,
   stateDir: string,
+  workspaceDirs: readonly string[] = [],
 ): Promise<string> {
   if (!request || typeof request !== "object") throw new Error("Invalid attachment");
   const attachment = request as Partial<OpenAttachmentRequest>;
@@ -93,7 +144,7 @@ export async function prepareAttachmentForOpen(
   }
 
   if (typeof attachment.mediaPath === "string") {
-    const realMediaFile = await resolveInboundMediaFile(stateDir, attachment.mediaPath);
+    const realMediaFile = await resolveInboundMediaFile(stateDir, attachment, workspaceDirs);
     if (path.extname(realMediaFile)) return realMediaFile;
 
     const outputDir = path.join(tempDir, "MicroClaw", "attachments");

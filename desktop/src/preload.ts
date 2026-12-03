@@ -396,16 +396,18 @@ contextBridge.exposeInMainWorld("openclaw", {
   },
 
   attachment: {
-    readImage: (mediaPath: string) =>
+    readImage: (mediaPath: string | { mediaPath: string; fallbackMediaPath?: string }) =>
       ipcRenderer.invoke("attachment:read-image", mediaPath) as Promise<{
         ok: boolean;
         dataUrl?: string;
         error?: string;
+        code?: string;
       }>,
     open: (attachment: OpenAttachmentRequest) =>
       ipcRenderer.invoke("attachment:open", attachment) as Promise<{
         ok: boolean;
         error?: string;
+        code?: string;
       }>,
     importClipboardImages: (images: ClipboardImageInput[], currentTotalBytes = 0) =>
       ipcRenderer.invoke("attachment:import-clipboard-images", {

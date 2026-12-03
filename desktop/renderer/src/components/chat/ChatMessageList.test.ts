@@ -79,6 +79,29 @@ describe("chat waiting feedback", () => {
     wrapper.unmount();
   });
 
+  it("renders file-only messages as standalone cards and keeps captions visible", async () => {
+    const pinia = createPinia();
+    const store = useChatStore(pinia);
+    const file = {
+      type: "file" as const,
+      fileName: "账单.csv",
+      mimeType: "text/csv",
+      content: "",
+      size: 12771,
+      mediaPath: "media://inbound/bill.csv",
+    };
+    store.messages = [{ role: "user", content: "", attachments: [file] }];
+    const wrapper = shallowMount(ChatMessageList, { global: { plugins: [pinia] } });
+    expect(wrapper.get(".chat-bubble.user").classes()).toContain("chat-bubble--attachment-only");
+    store.messages = [{ role: "user", content: "请核对", attachments: [file] }];
+    await wrapper.vm.$nextTick();
+    expect(wrapper.get(".chat-bubble.user").classes()).not.toContain(
+      "chat-bubble--attachment-only",
+    );
+    expect(wrapper.get(".chat-text--user").text()).toBe("请核对");
+    wrapper.unmount();
+  });
+
   it("keeps persisted Thinking content historical rather than creating a live activity signal", () => {
     const pinia = createPinia();
     const store = useChatStore(pinia);

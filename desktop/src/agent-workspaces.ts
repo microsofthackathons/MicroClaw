@@ -50,14 +50,7 @@ export function planAgentWorkspaces(
     if (!/^[a-z0-9][a-z0-9_-]{0,63}$/.test(canonicalId)) {
       throw new Error(`Invalid workspace agent id "${id}"`);
     }
-    const current = resolveAgentPersonaWorkspace(
-      original,
-      stateDir,
-      { id, name: id, skills: [] },
-      env,
-      homeDir,
-      cwd,
-    );
+    const current = resolveAgentPersonaWorkspace(original, stateDir, { id }, env, homeDir, cwd);
     const destination = path.join(parent, canonicalId);
     const ids = [
       canonicalId,

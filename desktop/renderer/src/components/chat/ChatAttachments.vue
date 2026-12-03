@@ -6,7 +6,7 @@
   >
     <div
       v-for="(attachment, index) in attachments"
-      :key="`${attachment.fileName}-${attachment.size}-${index}`"
+      :key="`${attachment.mediaPath ?? attachment.fileName}-${index}`"
       class="chat-attachment"
       :class="{
         'chat-attachment--openable': isOpenable(attachment),
@@ -14,7 +14,11 @@
       }"
       :role="isOpenable(attachment) ? 'button' : undefined"
       :tabindex="isOpenable(attachment) ? 0 : undefined"
-      :aria-label="imageSource(attachment) ? t('chat.previewImage') : undefined"
+      :aria-label="
+        imageSource(attachment)
+          ? t('chat.previewImage')
+          : t('chat.openAttachment', { file: attachment.fileName })
+      "
       @click.stop="openAttachment(attachment)"
       @dblclick.stop
       @keydown.enter.self.stop.prevent="openAttachment(attachment)"
@@ -43,19 +47,39 @@
       <span v-else-if="isLoadingImage(attachment)" class="chat-attachment__loading" role="status">
         {{ t("chat.imageLoading") }}
       </span>
-      <span v-else class="chat-attachment__icon" aria-hidden="true">&#x1F4CE;</span>
+      <span v-else class="chat-attachment__icon" aria-hidden="true">
+        <svg
+          width="22"
+          height="26"
+          viewBox="0 0 24 28"
+          fill="none"
+          stroke="currentColor"
+          stroke-width="1.5"
+          stroke-linejoin="round"
+        >
+          <path d="M5 2h9l5 5v18H5z M14 2v6h5 M8 13h8 M8 17h8 M8 21h5" />
+        </svg>
+      </span>
       <span
         v-if="!imageSource(attachment) && !isLoadingImage(attachment)"
         class="chat-attachment__details"
       >
-        <span class="chat-attachment__name">
+        <span class="chat-attachment__name" :title="attachment.fileName">
           {{
             attachment.fileName || t(attachment.type === "image" ? "chat.image" : "chat.attachment")
           }}
         </span>
-        <span v-if="attachment.size" class="chat-attachment__size">
-          {{ formatFileSize(attachment.size) }}
+        <span class="chat-attachment__size">
+          {{ fileType(attachment)
+          }}<template v-if="attachment.size"> · {{ formatFileSize(attachment.size) }}</template
+          ><template v-if="attachment.source === 'weixin'"> · {{ t("chat.fromWeixin") }}</template>
         </span>
+        <span
+          v-if="unavailableFiles.has(imageKey(attachment))"
+          class="chat-attachment__size"
+          role="status"
+          >{{ t("chat.attachmentUnavailable") }}</span
+        >
         <span v-if="attachment.type === 'image'" class="chat-attachment__size">
           {{ t("chat.imageUnavailable") }}
         </span>
@@ -87,6 +111,7 @@
 import { t } from "@/i18n";
 import { computed, reactive, ref, watch } from "vue";
 import { ElImageViewer, ElMessage } from "element-plus";
+import { isManagedAttachmentReference } from "../../../../src/attachment-reference";
 
 const props = defineProps<{
   attachments: ChatAttachment[];
@@ -100,6 +125,7 @@ defineEmits<{
 const previewUrl = ref<string | null>(null);
 const imageSources = reactive(new Map<string, string>());
 const failedImages = reactive(new Set<string>());
+const unavailableFiles = reactive(new Set<string>());
 const historyImagePaths = computed(() => [
   ...new Set(
     props.attachments
@@ -107,7 +133,7 @@ const historyImagePaths = computed(() => [
         (attachment) =>
           attachment.type === "image" && !attachment.content && isOpenable(attachment),
       )
-      .map((attachment) => attachment.mediaPath!),
+      .map((attachment) => JSON.stringify(previewReference(attachment))),
   ),
 ]);
 
@@ -120,10 +146,15 @@ watch(
     });
     imageSources.clear();
     failedImages.clear();
+    unavailableFiles.clear();
     await Promise.all(
-      historyImagePaths.value.map(async (mediaPath) => {
+      historyImagePaths.value.map(async (serialized) => {
+        const reference = JSON.parse(serialized) as
+          | string
+          | { mediaPath: string; fallbackMediaPath: string };
+        const mediaPath = typeof reference === "string" ? reference : reference.mediaPath;
         try {
-          const result = await window.openclaw.attachment.readImage(mediaPath);
+          const result = await window.openclaw.attachment.readImage(reference);
           if (!active) return;
           if (result.ok && result.dataUrl) imageSources.set(mediaPath, result.dataUrl);
           else failedImages.add(mediaPath);
@@ -138,6 +169,19 @@ watch(
 
 function imageKey(attachment: ChatAttachment): string {
   return attachment.content || attachment.mediaPath || "";
+}
+
+function previewReference(attachment: ChatAttachment) {
+  return attachment.fallbackMediaPath
+    ? { mediaPath: attachment.mediaPath!, fallbackMediaPath: attachment.fallbackMediaPath }
+    : attachment.mediaPath!;
+}
+
+function fileType(attachment: ChatAttachment): string {
+  const extension = attachment.fileName.split(".").pop();
+  if (attachment.fileName.includes(".") && extension && /^[a-z0-9]{1,8}$/i.test(extension))
+    return extension.toUpperCase();
+  return t("chat.attachment");
 }
 
 function imageSource(attachment: ChatAttachment): string {
@@ -167,9 +211,7 @@ function formatFileSize(bytes: number): string {
 function isOpenable(attachment: ChatAttachment): boolean {
   return (
     attachment.content.length > 0 ||
-    (typeof attachment.mediaPath === "string" &&
-      (/^media:\/\/inbound\/[^/?#]+$/i.test(attachment.mediaPath) ||
-        /^[a-z]:\\.*\\media\\inbound\\[^\\]+$/i.test(attachment.mediaPath)))
+    (typeof attachment.mediaPath === "string" && isManagedAttachmentReference(attachment.mediaPath))
   );
 }
 
@@ -184,7 +226,13 @@ async function openAttachment(attachment: ChatAttachment) {
   try {
     const result = await window.openclaw.attachment.open(attachment);
     if (!result.ok) {
+      if (result.code === "attachment_unavailable") {
+        unavailableFiles.add(imageKey(attachment));
+        return;
+      }
       ElMessage.error(t("chat.attachment.openFailed", { error: result.error || "" }));
+    } else {
+      unavailableFiles.delete(imageKey(attachment));
     }
   } catch (error) {
     ElMessage.error(t("chat.attachment.openFailed", { error: String(error) }));
@@ -195,20 +243,24 @@ async function openAttachment(attachment: ChatAttachment) {
 <style scoped>
 .chat-attachments {
   display: flex;
-  flex-wrap: wrap;
-  gap: 8px;
+  flex-direction: column;
+  gap: 10px;
+  max-width: 100%;
 }
 
 .chat-attachment {
   display: flex;
   min-width: 0;
-  max-width: 240px;
+  width: 380px;
+  max-width: 100%;
+  box-sizing: border-box;
   align-items: center;
-  gap: 8px;
-  padding: 6px 8px;
+  gap: 14px;
+  padding: 14px 16px;
   border: 1px solid var(--ux-border);
-  border-radius: 10px;
-  background: var(--ux-surface-secondary);
+  border-radius: 14px;
+  background: var(--ux-surface-primary);
+  color: var(--ux-text-primary);
 }
 
 .chat-attachment--openable {
@@ -228,6 +280,7 @@ async function openAttachment(attachment: ChatAttachment) {
 .chat-attachment--image {
   position: relative;
   display: block;
+  width: auto;
   max-width: min(320px, 100%);
   padding: 0;
   overflow: hidden;
@@ -279,6 +332,15 @@ async function openAttachment(attachment: ChatAttachment) {
   border-radius: 10px;
 }
 
+.chat-attachments--composer {
+  flex-direction: row;
+  flex-wrap: wrap;
+}
+.chat-attachments--composer .chat-attachment:not(.chat-attachment--image) {
+  width: 280px;
+  padding: 10px 12px;
+}
+
 .chat-attachments--composer .chat-attachment__image {
   width: 64px;
   height: 64px;
@@ -295,7 +357,13 @@ async function openAttachment(attachment: ChatAttachment) {
 
 .chat-attachment__icon {
   flex: 0 0 auto;
-  font-size: 18px;
+  width: 40px;
+  height: 44px;
+  display: grid;
+  place-items: center;
+  border-radius: 9px;
+  color: var(--ux-text-secondary);
+  background: var(--ux-surface-secondary);
 }
 
 .chat-attachment__details {
@@ -303,20 +371,24 @@ async function openAttachment(attachment: ChatAttachment) {
   min-width: 0;
   flex: 1;
   flex-direction: column;
+  gap: 4px;
 }
 
 .chat-attachment__name {
   overflow: hidden;
   color: var(--ux-text-primary);
-  font-size: 12px;
-  font-weight: 600;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  font-size: 14px;
+  font-weight: 500;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow-wrap: anywhere;
+  line-height: 1.5;
 }
 
 .chat-attachment__size {
   color: var(--ux-text-muted);
-  font-size: 10px;
+  font-size: 12px;
 }
 
 .chat-attachment__remove {

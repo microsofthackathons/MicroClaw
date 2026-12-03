@@ -9,6 +9,7 @@ import { resolveStateDir } from "../storage/state-dir.js";
 import { resolvePartialQuote } from "./partial-quote.js";
 import { getQuoteStore } from "./quote-store.js";
 import type { QuoteStore } from "./quote-store.js";
+import { readQuotedFileMetadata } from "../media/file-metadata.js";
 
 // ---------------------------------------------------------------------------
 // Context token store (in-process cache + disk persistence)
@@ -161,6 +162,7 @@ export type WeixinMsgContext = {
     path?: string;
     contentType?: string;
     fileName?: string;
+    sizeBytes?: number;
     messageId?: string;
   }>;
   ChannelPromptContext?: string[];
@@ -248,6 +250,8 @@ export type WeixinInboundMediaOpts = {
   decryptedFilePath?: string;
   /** MIME type for the file attachment (guessed from file_name). */
   fileMediaType?: string;
+  fileName?: string;
+  fileSize?: number;
   /** Structured failure metadata when a FILE attachment could not be downloaded or decrypted. */
   fileDownloadFailure?: WeixinInboundFileDownloadFailure;
   /** Local path to decrypted video file. */
@@ -324,7 +328,16 @@ export function weixinMessageToMsgContext(
     delete ctx.MediaType;
   }
 
-  if (opts?.fileDownloadFailure && !ctx.MediaPath && !ctx.MediaPaths?.length) {
+  if (opts?.decryptedFilePath && !opts.decryptedPicPath && !opts.decryptedVideoPath) {
+    ctx.media = [
+      {
+        path: opts.decryptedFilePath,
+        contentType: opts.fileMediaType ?? "application/octet-stream",
+        ...(opts.fileName ? { fileName: opts.fileName } : {}),
+        ...(typeof opts.fileSize === "number" ? { sizeBytes: opts.fileSize } : {}),
+      },
+    ];
+  } else if (opts?.fileDownloadFailure && !ctx.MediaPath && !ctx.MediaPaths?.length) {
     const failure = opts.fileDownloadFailure;
     const safeName = sanitizeDisplayFileName(failure.fileName);
     if (!opts.referencedMedia && ctx.Body === getMediaLabel(MessageItemType.FILE)) {
@@ -425,19 +438,31 @@ export function resolveStoredQuoteContext(
     ctx.ReplyToBody = expiredMediaLabel(record.mediaMime, record.mediaName);
     return;
   }
+  let metadata: { contentType: string; sizeBytes: number };
+  try {
+    metadata = readQuotedFileMetadata(record.mediaPath, record.mediaMime, record.mediaName);
+  } catch {
+    ctx.ReplyToBody = "[引用附件暂时无法读取]";
+    return;
+  }
   const currentPaths = ctx.MediaPaths ?? (ctx.MediaPath ? [ctx.MediaPath] : []);
   const currentTypes =
     ctx.MediaTypes ?? (ctx.MediaPath ? [ctx.MediaType ?? "application/octet-stream"] : []);
   ctx.MediaPaths = [...currentPaths, record.mediaPath];
-  ctx.MediaTypes = [...currentTypes, record.mediaMime ?? "application/octet-stream"];
-  ctx.media = ctx.MediaPaths.map((mediaPath, index) => ({
-    path: mediaPath,
-    contentType: ctx.MediaTypes?.[index] ?? "application/octet-stream",
-    ...(index === ctx.MediaPaths!.length - 1 && record.mediaName
-      ? { fileName: record.mediaName }
-      : {}),
-    ...(index === ctx.MediaPaths!.length - 1 ? { messageId: referenceId } : {}),
-  }));
+  ctx.MediaTypes = [...currentTypes, metadata.contentType];
+  ctx.media = [
+    ...(ctx.media ??
+      currentPaths.map((mediaPath, index) => ({
+        path: mediaPath,
+        contentType: currentTypes[index] ?? "application/octet-stream",
+      }))),
+    {
+      path: record.mediaPath,
+      ...metadata,
+      ...(record.mediaName ? { fileName: record.mediaName } : {}),
+      messageId: referenceId,
+    },
+  ];
   const quotedAttachment = {
     message_id: referenceId,
     original_filename: record.mediaName ?? path.basename(record.mediaPath),

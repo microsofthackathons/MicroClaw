@@ -22,9 +22,12 @@ function imageMimeType(content: Buffer): string | undefined {
   return undefined;
 }
 
-export async function readInboundImage(mediaPath: unknown, stateDir: string): Promise<string> {
-  if (typeof mediaPath !== "string") throw new Error("Invalid image reference");
-  const imagePath = await resolveInboundMediaFile(stateDir, mediaPath);
+export async function readInboundImage(
+  mediaPath: unknown,
+  stateDir: string,
+  workspaceDirs: readonly string[] = [],
+): Promise<string> {
+  const imagePath = await resolveInboundMediaFile(stateDir, mediaPath, workspaceDirs);
   const image = await open(imagePath, "r");
   try {
     const { size } = await image.stat();

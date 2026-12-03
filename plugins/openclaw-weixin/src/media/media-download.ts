@@ -4,6 +4,7 @@ import type { WeixinInboundMediaOpts } from "../messaging/inbound.js";
 import type { FileDecryptKeyInput, FileDecryptKeyRecord } from "../messaging/quote-store.js";
 import { logger } from "../util/logger.js";
 import { getMimeFromFilename } from "./mime.js";
+import { resolveTextFileMime } from "./file-metadata.js";
 import { aesEcbPaddedSize, decryptAesEcb } from "../cdn/aes-ecb.js";
 import {
   CdnDownloadError,
@@ -362,7 +363,9 @@ export async function downloadMediaFromItem(
         fileName ?? undefined,
       );
       result.decryptedFilePath = saved.path;
-      result.fileMediaType = mime;
+      result.fileMediaType = resolveTextFileMime(buf, mime);
+      result.fileName = fileName;
+      result.fileSize = buf.length;
       logger.debug(`${label} file: saved to ${saved.path} mime=${mime}`);
     } catch (err) {
       const code =
@@ -372,6 +375,7 @@ export async function downloadMediaFromItem(
       const diagnostic = `file=${fileName ?? "(unnamed)"} len=${fileItem.len ?? "none"} hasMd5=${Boolean(expectedMd5)} hasTopLevelAesKey=${Boolean(fileItem.aeskey)} ciphertextBytes=${ciphertext?.length ?? 0} cipherMod16=${ciphertext ? ciphertext.length % 16 : -1} cachedKeysTried=${cachedKeysTried}`;
       logger.error(`${label} file ${code}: ${diagnostic} err=${String(err)}`);
       errLog(`weixin ${label} file ${code}: ${diagnostic} err=${String(err)}`);
+      if (fileName) result.fileName = fileName;
       result.fileDownloadFailure = {
         code,
         ...(fileName ? { fileName } : {}),

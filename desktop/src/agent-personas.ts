@@ -1088,7 +1088,7 @@ export function resolveUserPath(
 export function resolveAgentPersonaWorkspace(
   config: AgentRosterConfig,
   stateDir: string,
-  persona: AgentPersona,
+  persona: Pick<AgentPersona, "id">,
   env: NodeJS.ProcessEnv = process.env,
   homeDir = os.homedir(),
   cwd = process.cwd(),

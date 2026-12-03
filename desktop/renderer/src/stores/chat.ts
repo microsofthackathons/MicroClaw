@@ -8,6 +8,8 @@ import { isMainSessionKey } from "../../../src/main-session-key";
 import { ChatRunTracker } from "./chat-run-tracker";
 import { resolveChatHistorySessionKey } from "../../../src/chat-run-lifecycle";
 import type { WindowsNodeMxcApprovalActivity } from "../../../src/windows-node-mxc";
+import { isManagedAttachmentReference } from "../../../src/attachment-reference";
+import { sanitizeUserAttachmentText } from "../attachment-presentation";
 
 /**
  * Chat store — mirrors the webchat gateway protocol.
@@ -702,13 +704,6 @@ export const useChatStore = defineStore("chat", () => {
     return text;
   }
 
-  function sanitizeUserAttachmentText(text: string): string {
-    return text
-      .replace(/^(?:\[media attached:[^\r\n]*\]\r?\n?)+/i, "")
-      .replace(/<file\b[^>]*>[\s\S]*?<\/file>/gi, "")
-      .trim();
-  }
-
   function getPersistedMediaFacts(message: unknown): Record<string, unknown>[] {
     const metadata = (message as Record<string, unknown>).__openclaw;
     if (!metadata || typeof metadata !== "object" || Array.isArray(metadata)) return [];
@@ -864,9 +859,15 @@ export const useChatStore = defineStore("chat", () => {
                 /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(
                   nameWithoutExtension,
                 );
+              const unstagedName =
+                !mediaFact?.fileName &&
+                typeof mediaPath === "string" &&
+                /[\\/]openclaw-staged-[0-9a-f-]+[\\/]input-/i.test(mediaPath)
+                  ? rawName.replace(/^input-/, "")
+                  : rawName;
               const displayName = isImage
                 ? rawName
-                : rawName.replace(
+                : unstagedName.replace(
                     /---[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}(?=\.[^.]+$)/i,
                     "",
                   );
@@ -881,7 +882,20 @@ export const useChatStore = defineStore("chat", () => {
                     ? mediaFact.sizeBytes
                     : 0,
                 content: "",
-                mediaPath: typeof mediaPath === "string" ? mediaPath : undefined,
+                mediaPath: isManagedAttachmentReference(mediaFact?.url)
+                  ? mediaFact.url
+                  : typeof mediaPath === "string"
+                    ? mediaPath
+                    : undefined,
+                ...(isManagedAttachmentReference(mediaFact?.url) &&
+                isManagedAttachmentReference(mediaPath) &&
+                mediaFact.url !== mediaPath
+                  ? { fallbackMediaPath: mediaPath }
+                  : {}),
+                ...((m.__openclaw as { transport?: { channel?: string } } | undefined)?.transport
+                  ?.channel === "openclaw-weixin"
+                  ? { source: "weixin" as const }
+                  : {}),
               };
             })
           : Array.isArray(m.content)
@@ -918,6 +932,9 @@ export const useChatStore = defineStore("chat", () => {
         size: typeof block.size === "number" ? block.size : 0,
         content,
         mediaPath: typeof block.mediaPath === "string" ? block.mediaPath : undefined,
+        fallbackMediaPath:
+          typeof block.fallbackMediaPath === "string" ? block.fallbackMediaPath : undefined,
+        ...(block.source === "weixin" ? { source: "weixin" as const } : {}),
       });
     }
 
@@ -1135,7 +1152,9 @@ export const useChatStore = defineStore("chat", () => {
             attachment.mimeType !== other.mimeType ||
             attachment.size !== other.size ||
             attachment.content !== other.content ||
-            attachment.mediaPath !== other.mediaPath
+            attachment.mediaPath !== other.mediaPath ||
+            attachment.fallbackMediaPath !== other.fallbackMediaPath ||
+            attachment.source !== other.source
           );
         })
       ) {

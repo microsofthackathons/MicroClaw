@@ -62,6 +62,8 @@ interface ChatAttachment {
   size: number;
   content: string;
   mediaPath?: string;
+  fallbackMediaPath?: string;
+  source?: "weixin";
 }
 
 type AttachmentRejectionReason = "file_too_large" | "total_too_large" | "read_failed";
@@ -425,8 +427,10 @@ interface OpenClawAPI {
     openExternal(url: string): Promise<void>;
   };
   attachment: {
-    readImage(mediaPath: string): Promise<{ ok: boolean; dataUrl?: string; error?: string }>;
-    open(attachment: ChatAttachment): Promise<{ ok: boolean; error?: string }>;
+    readImage(
+      mediaPath: string | { mediaPath: string; fallbackMediaPath?: string },
+    ): Promise<{ ok: boolean; dataUrl?: string; error?: string; code?: string }>;
+    open(attachment: ChatAttachment): Promise<{ ok: boolean; error?: string; code?: string }>;
     importClipboardImages(
       images: ClipboardImageInput[],
       currentTotalBytes?: number,
