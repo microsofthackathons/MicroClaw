@@ -216,7 +216,7 @@ export function getWeixinMessageId(msg: WeixinMessage): string | undefined {
   return undefined;
 }
 
-function bodyFromItemList(itemList?: MessageItem[]): string {
+export function bodyFromItemList(itemList?: MessageItem[]): string {
   if (!itemList?.length) return "";
   for (const item of itemList) {
     if (item.type === MessageItemType.TEXT && item.text_item?.text != null) {
@@ -231,6 +231,12 @@ function bodyFromItemList(itemList?: MessageItem[]): string {
   return "";
 }
 
+export type WeixinInboundFileDownloadFailure = {
+  code: "decrypt_failed" | "download_failed";
+  fileName?: string;
+  message: string;
+};
+
 export type WeixinInboundMediaOpts = {
   /** Local path to decrypted image file. */
   decryptedPicPath?: string;
@@ -242,11 +248,30 @@ export type WeixinInboundMediaOpts = {
   decryptedFilePath?: string;
   /** MIME type for the file attachment (guessed from file_name). */
   fileMediaType?: string;
+  /** Structured failure metadata when a FILE attachment could not be downloaded or decrypted. */
+  fileDownloadFailure?: WeixinInboundFileDownloadFailure;
   /** Local path to decrypted video file. */
   decryptedVideoPath?: string;
   /** The downloaded media belongs to an inline quoted message, not the current message. */
   referencedMedia?: boolean;
 };
+
+function sanitizeDisplayFileName(fileName: string | undefined): string | undefined {
+  if (!fileName) return undefined;
+  let cleaned = "";
+  for (const ch of fileName) {
+    const code = ch.charCodeAt(0);
+    cleaned += code < 0x20 || code === 0x7f ? " " : ch;
+  }
+  const normalized = cleaned.replace(/\s+/g, " ").trim();
+  return normalized ? normalized.slice(0, 200) : undefined;
+}
+
+function formatFileDownloadFailureLabel(failure: WeixinInboundFileDownloadFailure): string {
+  const safeName = sanitizeDisplayFileName(failure.fileName);
+  const prefix = failure.code === "decrypt_failed" ? "文件解密失败" : "文件下载失败";
+  return safeName ? `[${prefix}: ${safeName}]` : `[${prefix}]`;
+}
 
 /**
  * Convert a WeixinMessage from getUpdates to the inbound MsgContext for the core pipeline.
@@ -297,6 +322,28 @@ export function weixinMessageToMsgContext(
     ctx.MediaTypes = [ctx.MediaType ?? "application/octet-stream"];
     delete ctx.MediaPath;
     delete ctx.MediaType;
+  }
+
+  if (opts?.fileDownloadFailure && !ctx.MediaPath && !ctx.MediaPaths?.length) {
+    const failure = opts.fileDownloadFailure;
+    const safeName = sanitizeDisplayFileName(failure.fileName);
+    if (!opts.referencedMedia && ctx.Body === getMediaLabel(MessageItemType.FILE)) {
+      ctx.Body = formatFileDownloadFailureLabel(failure);
+    }
+    ctx.ChannelPromptContext = [
+      ...(ctx.ChannelPromptContext ?? []),
+      [
+        "WeChat attachment retrieval failed:",
+        JSON.stringify({
+          file_name: safeName ?? null,
+          failure_code: failure.code,
+          referenced_media: Boolean(opts.referencedMedia),
+        }),
+        failure.code === "decrypt_failed"
+          ? "The user sent a real file attachment via WeChat, but decrypting the file from WeChat CDN failed (a known WeChat CDN deduplication key mismatch when forwarding or resending a previously uploaded file). Do NOT tell the user they only sent text or forgot to attach the file. Explain clearly that WeChat failed to decrypt this forwarded/resent file and suggest uploading it directly in MicroClaw Desktop, sharing its local path, or sending a freshly saved copy."
+          : "The user sent a file attachment via WeChat, but downloading it from WeChat CDN failed. Do NOT claim the user only sent text; tell them the attachment download failed and ask them to resend it or upload it in MicroClaw Desktop.",
+      ].join("\n"),
+    ];
   }
 
   applyInlineQuoteContext(ctx, msg);

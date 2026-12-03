@@ -10,12 +10,17 @@ import { logger } from "../util/logger.js";
 
 const DEFAULT_RETENTION_DAYS = 30;
 const DEFAULT_MAX_MESSAGES_PER_ACCOUNT = 10_000;
+const DEFAULT_MAX_FILE_KEYS_PER_ACCOUNT = 2_000;
 const DEFAULT_MEDIA_RETENTION_DAYS = 7;
 const DEFAULT_MAX_MEDIA_BYTES_PER_ACCOUNT = 256 * 1024 * 1024;
 const DEFAULT_MAX_SINGLE_MEDIA_BYTES = 25 * 1024 * 1024;
 const GC_WRITE_INTERVAL = 100;
 const GC_TIMER_MS = 60 * 60 * 1000;
 const QUOTE_MEDIA_SUBDIR = "inbound/openclaw-weixin-quotes";
+const MAX_MD5_FILE_KEY_CANDIDATES = 8;
+const MAX_MANAGED_MD5_FILE_CANDIDATES = 20;
+const HEX_32_RE = /^[0-9a-fA-F]{32}$/;
+const HEX_64_RE = /^[0-9a-fA-F]{64}$/;
 
 type SqliteStatement = {
   run: (...params: unknown[]) => unknown;
@@ -55,6 +60,23 @@ export type QuoteMessageRecord = {
 
 export type QuoteMessageInput = Omit<QuoteMessageRecord, "mediaPath" | "mediaSize"> & {
   sourceMediaPath?: string;
+};
+
+export type FileDecryptKeyRecord = {
+  aesKeyHex: string;
+  matchedBy: "ciphertext" | "md5";
+  fileSize: number;
+  fileMd5: string;
+};
+
+export type FileDecryptKeyInput = {
+  accountId: string;
+  conversationId: string;
+  ciphertextSha256: string;
+  fileMd5?: string;
+  fileSize: number;
+  aesKeyHex: string;
+  updatedAt?: number;
 };
 
 type QuoteCacheConfig = {
@@ -240,6 +262,20 @@ export class QuoteStore {
         ON quote_messages (account_id, created_at);
       CREATE INDEX IF NOT EXISTS quote_messages_media_path
         ON quote_messages (media_path);
+      CREATE TABLE IF NOT EXISTS file_decrypt_keys (
+        account_id TEXT NOT NULL,
+        conversation_id TEXT NOT NULL,
+        ciphertext_sha256 TEXT NOT NULL,
+        file_md5 TEXT NOT NULL DEFAULT '',
+        file_size INTEGER NOT NULL,
+        aes_key_hex TEXT NOT NULL,
+        updated_at INTEGER NOT NULL,
+        PRIMARY KEY (account_id, conversation_id, ciphertext_sha256)
+      );
+      CREATE INDEX IF NOT EXISTS file_decrypt_keys_md5
+        ON file_decrypt_keys (account_id, conversation_id, file_md5, updated_at DESC);
+      CREATE INDEX IF NOT EXISTS file_decrypt_keys_account_updated
+        ON file_decrypt_keys (account_id, updated_at);
     `);
   }
 
@@ -375,9 +411,213 @@ export class QuoteStore {
     }
   }
 
+  recordFileDecryptKey(input: FileDecryptKeyInput): void {
+    if (
+      this.closed ||
+      !input.accountId ||
+      !input.conversationId ||
+      !HEX_64_RE.test(input.ciphertextSha256) ||
+      !HEX_32_RE.test(input.aesKeyHex) ||
+      !Number.isSafeInteger(input.fileSize) ||
+      input.fileSize < 0
+    ) {
+      return;
+    }
+    const ciphertextSha256 = input.ciphertextSha256.toLowerCase();
+    const aesKeyHex = input.aesKeyHex.toLowerCase();
+    const fileMd5 = input.fileMd5 && HEX_32_RE.test(input.fileMd5) ? input.fileMd5.toLowerCase() : "";
+    const updatedAt =
+      typeof input.updatedAt === "number" &&
+      Number.isFinite(input.updatedAt) &&
+      input.updatedAt > 0
+        ? Math.floor(input.updatedAt)
+        : Date.now();
+    this.db
+      .prepare(`
+        INSERT INTO file_decrypt_keys (
+          account_id, conversation_id, ciphertext_sha256, file_md5, file_size, aes_key_hex, updated_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?)
+        ON CONFLICT(account_id, conversation_id, ciphertext_sha256) DO UPDATE SET
+          file_md5 = CASE WHEN excluded.file_md5 != '' THEN excluded.file_md5 ELSE file_decrypt_keys.file_md5 END,
+          file_size = excluded.file_size,
+          aes_key_hex = excluded.aes_key_hex,
+          updated_at = excluded.updated_at
+      `)
+      .run(
+        input.accountId,
+        input.conversationId,
+        ciphertextSha256,
+        fileMd5,
+        input.fileSize,
+        aesKeyHex,
+        updatedAt,
+      );
+    this.writesSinceGc += 1;
+    if (this.writesSinceGc >= GC_WRITE_INTERVAL) {
+      this.writesSinceGc = 0;
+      this.requestGc();
+    }
+  }
+
+  findFileDecryptKeys(params: {
+    accountId: string;
+    conversationId: string;
+    ciphertextSha256: string;
+    fileMd5?: string;
+  }): FileDecryptKeyRecord[] {
+    if (this.closed || !params.accountId || !params.conversationId) return [];
+    const results: FileDecryptKeyRecord[] = [];
+    const seenKeys = new Set<string>();
+    const addRow = (
+      row: { aes_key_hex?: unknown; file_size?: unknown; file_md5?: unknown } | undefined,
+      matchedBy: "ciphertext" | "md5",
+    ) => {
+      if (
+        !row ||
+        typeof row.aes_key_hex !== "string" ||
+        !HEX_32_RE.test(row.aes_key_hex) ||
+        typeof row.file_size !== "number" ||
+        !Number.isSafeInteger(row.file_size) ||
+        row.file_size < 0
+      ) {
+        return;
+      }
+      const aesKeyHex = row.aes_key_hex.toLowerCase();
+      if (seenKeys.has(aesKeyHex)) return;
+      seenKeys.add(aesKeyHex);
+      results.push({
+        aesKeyHex,
+        matchedBy,
+        fileSize: row.file_size,
+        fileMd5: typeof row.file_md5 === "string" ? row.file_md5.toLowerCase() : "",
+      });
+    };
+
+    if (HEX_64_RE.test(params.ciphertextSha256)) {
+      const exact = this.db
+        .prepare(`
+          SELECT aes_key_hex, file_size, file_md5
+          FROM file_decrypt_keys
+          WHERE account_id = ? AND conversation_id = ? AND ciphertext_sha256 = ?
+          LIMIT 1
+        `)
+        .get(params.accountId, params.conversationId, params.ciphertextSha256.toLowerCase()) as
+        | { aes_key_hex?: unknown; file_size?: unknown; file_md5?: unknown }
+        | undefined;
+      addRow(exact, "ciphertext");
+    }
+
+    if (params.fileMd5 && HEX_32_RE.test(params.fileMd5)) {
+      const rows = this.db
+        .prepare(`
+          SELECT aes_key_hex, file_size, file_md5
+          FROM file_decrypt_keys
+          WHERE account_id = ? AND conversation_id = ? AND file_md5 = ?
+          ORDER BY updated_at DESC, rowid DESC
+          LIMIT ?
+        `)
+        .all(
+          params.accountId,
+          params.conversationId,
+          params.fileMd5.toLowerCase(),
+          MAX_MD5_FILE_KEY_CANDIDATES,
+        ) as Array<{ aes_key_hex?: unknown; file_size?: unknown; file_md5?: unknown }>;
+      for (const row of rows) {
+        addRow(row, "md5");
+      }
+    }
+
+    return results;
+  }
+
+  /**
+   * Locate a previously stored managed file in the same (accountId, conversationId) whose exact MD5
+   * matches `fileMd5`. Used only as a verified fallback when WeChat CDN dedup sends an unworkable
+   * AES key for a file that was saved before `file_decrypt_keys` existed.
+   */
+  findManagedFileByMd5(params: {
+    accountId: string;
+    conversationId: string;
+    fileMd5: string;
+    expectedSize?: number;
+  }): Buffer | null {
+    if (
+      this.closed ||
+      !params.accountId ||
+      !params.conversationId ||
+      !HEX_32_RE.test(params.fileMd5)
+    ) {
+      return null;
+    }
+    const targetMd5 = params.fileMd5.toLowerCase();
+    const expectedSize =
+      typeof params.expectedSize === "number" &&
+      Number.isSafeInteger(params.expectedSize) &&
+      params.expectedSize >= 0
+        ? params.expectedSize
+        : undefined;
+    const rows = (
+      expectedSize !== undefined
+        ? this.db
+            .prepare(`
+              SELECT DISTINCT media_path
+              FROM quote_messages
+              WHERE account_id = ? AND conversation_id = ? AND media_path IS NOT NULL
+                AND (media_size = ? OR media_size IS NULL)
+              ORDER BY created_at DESC, rowid DESC
+              LIMIT ?
+            `)
+            .all(
+              params.accountId,
+              params.conversationId,
+              expectedSize,
+              MAX_MANAGED_MD5_FILE_CANDIDATES,
+            )
+        : this.db
+            .prepare(`
+              SELECT DISTINCT media_path
+              FROM quote_messages
+              WHERE account_id = ? AND conversation_id = ? AND media_path IS NOT NULL
+              ORDER BY created_at DESC, rowid DESC
+              LIMIT ?
+            `)
+            .all(params.accountId, params.conversationId, MAX_MANAGED_MD5_FILE_CANDIDATES)
+    ) as Array<{ media_path?: unknown }>;
+
+    const accountDir = path.join(this.mediaRoot, accountMediaDirName(params.accountId));
+    let canonicalRoot: string;
+    try {
+      canonicalRoot = fs.realpathSync(accountDir);
+    } catch {
+      return null;
+    }
+
+    for (const row of rows) {
+      if (typeof row.media_path !== "string" || !row.media_path) continue;
+      try {
+        const lstat = fs.lstatSync(row.media_path);
+        if (!lstat.isFile() || lstat.isSymbolicLink() || lstat.size > this.policy.maxSingleMediaBytes) {
+          continue;
+        }
+        if (expectedSize !== undefined && lstat.size !== expectedSize) continue;
+        const canonicalPath = fs.realpathSync(row.media_path);
+        const relative = path.relative(canonicalRoot, canonicalPath);
+        if (!relative || relative.startsWith("..") || path.isAbsolute(relative)) continue;
+        const bytes = fs.readFileSync(canonicalPath);
+        if (expectedSize !== undefined && bytes.length !== expectedSize) continue;
+        const actualMd5 = crypto.createHash("md5").update(bytes).digest("hex");
+        if (actualMd5 === targetMd5) return bytes;
+      } catch {
+        // Ignore missing/unreadable candidate and continue checking others.
+      }
+    }
+    return null;
+  }
+
   deleteAccount(accountId: string): void {
     if (this.closed) return;
     this.db.prepare("DELETE FROM quote_messages WHERE account_id = ?").run(accountId);
+    this.db.prepare("DELETE FROM file_decrypt_keys WHERE account_id = ?").run(accountId);
     const accountMediaDir = path.join(this.mediaRoot, accountMediaDirName(accountId));
     try {
       fs.rmSync(accountMediaDir, { recursive: true, force: true });
@@ -462,6 +702,7 @@ export class QuoteStore {
     try {
       const messageCutoff = now - this.policy.retentionMs;
       this.db.prepare("DELETE FROM quote_messages WHERE created_at < ?").run(messageCutoff);
+      this.db.prepare("DELETE FROM file_decrypt_keys WHERE updated_at < ?").run(messageCutoff);
 
       const accounts = this.db
         .prepare("SELECT DISTINCT account_id FROM quote_messages")
@@ -480,6 +721,26 @@ export class QuoteStore {
           .run(accountId, this.policy.maxMessagesPerAccount);
         this.expireOldMedia(accountId, now - this.policy.mediaRetentionMs);
         this.enforceMediaBudget(accountId);
+      }
+      const keyAccounts = this.db
+        .prepare("SELECT DISTINCT account_id FROM file_decrypt_keys")
+        .all() as Array<{ account_id: string }>;
+      const maxKeysPerAccount = Math.min(
+        this.policy.maxMessagesPerAccount,
+        DEFAULT_MAX_FILE_KEYS_PER_ACCOUNT,
+      );
+      for (const { account_id: accountId } of keyAccounts) {
+        this.db
+          .prepare(`
+            DELETE FROM file_decrypt_keys
+            WHERE rowid IN (
+              SELECT rowid FROM file_decrypt_keys
+              WHERE account_id = ?
+              ORDER BY updated_at DESC, rowid DESC
+              LIMIT -1 OFFSET ?
+            )
+          `)
+          .run(accountId, maxKeysPerAccount);
       }
       this.pruneOrphanMediaFiles();
     } catch (err) {
@@ -636,6 +897,12 @@ export function deleteQuoteCacheForAccount(accountId: string): void {
     const sqlite = require("node:sqlite") as { DatabaseSync: DatabaseSyncConstructor };
     const db = new sqlite.DatabaseSync(dbPath);
     db.prepare("DELETE FROM quote_messages WHERE account_id = ?").run(accountId);
+    const hasFileKeysTable = db
+      .prepare("SELECT 1 AS found FROM sqlite_master WHERE type = 'table' AND name = 'file_decrypt_keys'")
+      .get() as { found?: number } | undefined;
+    if (hasFileKeysTable?.found) {
+      db.prepare("DELETE FROM file_decrypt_keys WHERE account_id = ?").run(accountId);
+    }
     db.close();
     fs.rmSync(path.join(mediaRoot, accountMediaDirName(accountId)), {
       recursive: true,

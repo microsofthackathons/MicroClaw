@@ -128,6 +128,8 @@ export interface VoiceItem {
 
 export interface FileItem {
   media?: CDNMedia;
+  /** Optional raw AES-128 key as hex string (forward-compatible if server aligns FILE with ImageItem.aeskey). */
+  aeskey?: string;
   file_name?: string;
   md5?: string;
   len?: string;

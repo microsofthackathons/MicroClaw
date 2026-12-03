@@ -23,6 +23,7 @@ import { isDebugMode } from "./debug-mode.js";
 import { sendWeixinErrorNotice } from "./error-notice.js";
 import { applyWeixinMessageSendingHook, emitWeixinMessageSent } from "./outbound-hooks.js";
 import {
+  bodyFromItemList,
   setContextToken,
   weixinMessageToMsgContext,
   getContextTokenFromMsgContext,
@@ -161,6 +162,28 @@ export async function processOneMessage(
     );
   }
 
+  // --- Framework command authorization (before media download or cache access) ---
+  const senderId = full.from_user_id ?? "";
+  const rawBody = bodyFromItemList(full.item_list).trim();
+  const fromStore = await readFrameworkAllowFromList(deps.accountId);
+  const { senderAllowed, commandAuthorized } = await resolveWeixinInboundAuthorization({
+    accountId: deps.accountId,
+    senderId,
+    rawBody,
+    config: deps.config,
+    commands: deps.channelRuntime.commands,
+    allowFrom: fromStore,
+  });
+
+  if (!senderAllowed) {
+    logger.info(`authorization: dropping message from=${senderId} outcome=unauthorized`);
+    return;
+  }
+
+  logger.debug(
+    `authorization: senderId=${senderId} commandAuthorized=${String(commandAuthorized)} senderAllowed=${String(senderAllowed)}`,
+  );
+
   const mediaOpts: WeixinInboundMediaOpts = {};
 
   // Find the first downloadable media item (priority: IMAGE > VIDEO > FILE > VOICE).
@@ -200,6 +223,9 @@ export async function processOneMessage(
       cdnBaseUrl: deps.cdnBaseUrl,
       saveMedia: deps.channelRuntime.media.saveMediaBuffer,
       mediaSubdir: getActiveQuoteMediaSubdir(deps.accountId),
+      accountId: deps.accountId,
+      conversationId: senderId,
+      fileKeyStore: getQuoteStore(),
       log: deps.log,
       errLog: deps.errLog,
       label,
@@ -218,32 +244,8 @@ export async function processOneMessage(
   }
 
   const ctx = weixinMessageToMsgContext(full, deps.accountId, mediaOpts);
-
-  // --- Framework command authorization ---
-  const rawBody = ctx.Body?.trim() ?? "";
   ctx.CommandBody = rawBody;
-
-  const senderId = full.from_user_id ?? "";
-
-  const fromStore = await readFrameworkAllowFromList(deps.accountId);
-  const { senderAllowed, commandAuthorized } = await resolveWeixinInboundAuthorization({
-    accountId: deps.accountId,
-    senderId,
-    rawBody,
-    config: deps.config,
-    commands: deps.channelRuntime.commands,
-    allowFrom: fromStore,
-  });
-
-  if (!senderAllowed) {
-    logger.info(`authorization: dropping message from=${senderId} outcome=unauthorized`);
-    return;
-  }
-
   ctx.CommandAuthorized = commandAuthorized;
-  logger.debug(
-    `authorization: senderId=${senderId} commandAuthorized=${String(commandAuthorized)} senderAllowed=${String(senderAllowed)}`,
-  );
 
   if (debug) {
     debugTrace.push(

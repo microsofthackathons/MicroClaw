@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { createHash } from "node:crypto";
+import { createCipheriv, createHash } from "node:crypto";
 import fs from "node:fs";
 import { createRequire } from "node:module";
 import os from "node:os";
@@ -49,6 +49,320 @@ let stageDir;
 let compiledCount;
 let nativeRuntime;
 const previousStateDir = process.env.OPENCLAW_STATE_DIR;
+const sampleBillCsv = Buffer.from("商品,金额\n测试,12.00\n", "utf8");
+
+test("re-sent or forwarded FILE recovers from WeChat CDN dedup bad decrypt within the same conversation only", async (context) => {
+  const { downloadMediaFromItem } = await stagedImport("dist/src/media/media-download.js");
+  const { QuoteStore, resolveQuoteMediaSubdir } = await stagedImport(
+    "dist/src/messaging/quote-store.js",
+  );
+  const { MessageItemType } = await stagedImport("dist/src/api/types.js");
+
+  const rootDir = path.join(tempDir, "dedup-store");
+  const mediaRoot = path.join(tempDir, "dedup-media");
+  const store = await QuoteStore.open({
+    rootDir,
+    mediaRoot,
+    policy: {
+      enabled: true,
+      retentionMs: 30 * 24 * 60 * 60 * 1000,
+      maxMessagesPerAccount: 100,
+      mediaRetentionMs: 7 * 24 * 60 * 60 * 1000,
+      maxMediaBytesPerAccount: 10 * 1024 * 1024,
+      maxSingleMediaBytes: 1024 * 1024,
+    },
+  });
+  assert.ok(store);
+
+  try {
+    const key1 = Buffer.alloc(16, 0x11);
+    const key2 = Buffer.alloc(16, 0x22);
+    const cipher = createCipheriv("aes-128-ecb", key1, null);
+    const encrypted = Buffer.concat([cipher.update(sampleBillCsv), cipher.final()]);
+    const fileMd5 = createHash("md5").update(sampleBillCsv).digest("hex");
+
+    context.mock.method(globalThis, "fetch", async () => new Response(encrypted));
+
+    const savedFiles = [];
+    const saveMedia = async (bytes, _mime, subdir, _limit, name) => {
+      const targetDir = path.join(mediaRoot, path.basename(subdir));
+      fs.mkdirSync(targetDir, { recursive: true });
+      const filePath = path.join(targetDir, `${savedFiles.length}-${name ?? "file.bin"}`);
+      fs.writeFileSync(filePath, bytes);
+      savedFiles.push({ filePath, bytes: Buffer.from(bytes) });
+      return { path: filePath };
+    };
+
+    const acct = "acct-1";
+    const conv = "user-a@im.wechat";
+    const subdir = resolveQuoteMediaSubdir(acct);
+
+    // 1. Initial upload with matching key1 (WeChat FILE encoding: base64(hex(key))) succeeds and caches key1.
+    const first = await downloadMediaFromItem(
+      {
+        type: MessageItemType.FILE,
+        file_item: {
+          file_name: "支付宝交易明细.csv",
+          md5: fileMd5,
+          len: String(sampleBillCsv.length),
+          media: {
+            full_url: "https://example.test/dedup-blob",
+            aes_key: Buffer.from(key1.toString("hex"), "ascii").toString("base64"),
+          },
+        },
+      },
+      {
+        cdnBaseUrl: "https://example.test",
+        mediaSubdir: subdir,
+        accountId: acct,
+        conversationId: conv,
+        fileKeyStore: store,
+        label: "inbound",
+        log: () => {},
+        errLog: () => {},
+        saveMedia,
+      },
+    );
+    assert.equal(first.fileDownloadFailure, undefined);
+    assert.equal(first.fileMediaType, "text/csv");
+    assert.deepEqual(savedFiles[0].bytes, sampleBillCsv);
+
+    // 2. Re-forward of same blob with mismatched key2 (Tencent/openclaw-weixin#193) recovers via cached key1.
+    const second = await downloadMediaFromItem(
+      {
+        type: MessageItemType.FILE,
+        file_item: {
+          file_name: "支付宝交易明细.csv",
+          md5: fileMd5,
+          len: String(sampleBillCsv.length),
+          media: {
+            full_url: "https://example.test/dedup-blob-2",
+            aes_key: Buffer.from(key2.toString("hex"), "ascii").toString("base64"),
+          },
+        },
+      },
+      {
+        cdnBaseUrl: "https://example.test",
+        mediaSubdir: subdir,
+        accountId: acct,
+        conversationId: conv,
+        fileKeyStore: store,
+        label: "inbound",
+        log: () => {},
+        errLog: () => {},
+        saveMedia,
+      },
+    );
+    assert.equal(second.fileDownloadFailure, undefined);
+    assert.equal(second.fileMediaType, "text/csv");
+    assert.deepEqual(savedFiles[1].bytes, sampleBillCsv);
+
+    // 3. Another conversation MUST NOT reuse user-a's cached key and must surface decrypt_failed.
+    const otherConv = await downloadMediaFromItem(
+      {
+        type: MessageItemType.FILE,
+        file_item: {
+          file_name: "支付宝交易明细.csv",
+          md5: fileMd5,
+          len: String(sampleBillCsv.length),
+          media: {
+            full_url: "https://example.test/dedup-blob-3",
+            aes_key: Buffer.from(key2.toString("hex"), "ascii").toString("base64"),
+          },
+        },
+      },
+      {
+        cdnBaseUrl: "https://example.test",
+        mediaSubdir: subdir,
+        accountId: acct,
+        conversationId: "user-b@im.wechat",
+        fileKeyStore: store,
+        label: "inbound",
+        log: () => {},
+        errLog: () => {},
+        saveMedia,
+      },
+    );
+    assert.equal(otherConv.decryptedFilePath, undefined);
+    assert.equal(otherConv.fileDownloadFailure?.code, "decrypt_failed");
+    assert.equal(otherConv.fileDownloadFailure?.fileName, "支付宝交易明细.csv");
+
+    // 4. Top-level file_item.aeskey (forward-compatible) overrides mismatched media.aes_key.
+    const topLevel = await downloadMediaFromItem(
+      {
+        type: MessageItemType.FILE,
+        file_item: {
+          file_name: "支付宝交易明细.csv",
+          md5: fileMd5,
+          len: String(sampleBillCsv.length),
+          aeskey: key1.toString("hex"),
+          media: {
+            full_url: "https://example.test/dedup-blob-4",
+            aes_key: Buffer.from(key2.toString("hex"), "ascii").toString("base64"),
+          },
+        },
+      },
+      {
+        cdnBaseUrl: "https://example.test",
+        mediaSubdir: subdir,
+        accountId: acct,
+        conversationId: "user-c@im.wechat",
+        fileKeyStore: store,
+        label: "inbound",
+        log: () => {},
+        errLog: () => {},
+        saveMedia,
+      },
+    );
+    assert.equal(topLevel.fileDownloadFailure, undefined);
+    assert.deepEqual(savedFiles[2].bytes, sampleBillCsv);
+
+    // 5. Legacy pre-patch fallback: file exists in quote_messages on disk without a file_decrypt_keys entry.
+    store.deleteAccount(acct);
+    assert.deepEqual(
+      store.findFileDecryptKeys({
+        accountId: acct,
+        conversationId: conv,
+        ciphertextSha256: createHash("sha256").update(encrypted).digest("hex"),
+        fileMd5,
+      }),
+      [],
+    );
+    const legacyDir = path.join(mediaRoot, path.basename(subdir));
+    fs.mkdirSync(legacyDir, { recursive: true });
+    const legacyFile = path.join(legacyDir, "legacy-bill.csv");
+    fs.writeFileSync(legacyFile, sampleBillCsv);
+    await store.put({
+      accountId: acct,
+      conversationId: conv,
+      messageId: "legacy-msg-1",
+      direction: "inbound",
+      body: "[文件]",
+      sourceMediaPath: legacyFile,
+      mediaMime: "text/csv",
+      mediaName: "支付宝交易明细.csv",
+      createdAt: Date.now(),
+    });
+    const recoveredFromLegacy = await downloadMediaFromItem(
+      {
+        type: MessageItemType.FILE,
+        file_item: {
+          file_name: "支付宝交易明细.csv",
+          md5: fileMd5,
+          len: String(sampleBillCsv.length),
+          media: {
+            full_url: "https://example.test/dedup-blob-legacy",
+            aes_key: Buffer.from(key2.toString("hex"), "ascii").toString("base64"),
+          },
+        },
+      },
+      {
+        cdnBaseUrl: "https://example.test",
+        mediaSubdir: subdir,
+        accountId: acct,
+        conversationId: conv,
+        fileKeyStore: store,
+        label: "inbound",
+        log: () => {},
+        errLog: () => {},
+        saveMedia,
+      },
+    );
+    assert.equal(recoveredFromLegacy.fileDownloadFailure, undefined);
+    assert.deepEqual(savedFiles[3].bytes, sampleBillCsv);
+  } finally {
+    store.close();
+  }
+});
+
+test("undecryptable or failed WeChat FILE attachments surface explicit failure labels and prompt context", async (context) => {
+  const { downloadMediaFromItem } = await stagedImport("dist/src/media/media-download.js");
+  const { weixinMessageToMsgContext } = await stagedImport("dist/src/messaging/inbound.js");
+  const { MessageItemType } = await stagedImport("dist/src/api/types.js");
+
+  // 1. Decryption failure (wrong key, no cache) replaces bare [文件] with explicit failure + prompt context.
+  const key1 = Buffer.alloc(16, 0x33);
+  const key2 = Buffer.alloc(16, 0x44);
+  const cipher = createCipheriv("aes-128-ecb", key1, null);
+  const encrypted = Buffer.concat([cipher.update(sampleBillCsv), cipher.final()]);
+  context.mock.method(globalThis, "fetch", async () => new Response(encrypted));
+
+  const decryptFailed = await downloadMediaFromItem(
+    {
+      type: MessageItemType.FILE,
+      file_item: {
+        file_name: "账单\n2026.csv",
+        md5: createHash("md5").update(sampleBillCsv).digest("hex"),
+        len: String(sampleBillCsv.length),
+        media: { full_url: "https://example.test/bad", aes_key: key2.toString("base64") },
+      },
+    },
+    {
+      cdnBaseUrl: "https://example.test",
+      label: "inbound",
+      log: () => {},
+      errLog: () => {},
+      saveMedia: async () => {
+        throw new Error("saveMedia must not run when decryption fails");
+      },
+    },
+  );
+  assert.equal(decryptFailed.fileDownloadFailure?.code, "decrypt_failed");
+
+  const fileMsg = {
+    from_user_id: "sender",
+    item_list: [{ type: MessageItemType.FILE, file_item: { file_name: "账单\n2026.csv" } }],
+  };
+  const ctx = weixinMessageToMsgContext(fileMsg, "acct", decryptFailed);
+  assert.equal(ctx.Body, "[文件解密失败: 账单 2026.csv]");
+  assert.ok(ctx.ChannelPromptContext?.some((entry) => entry.includes("decrypt_failed")));
+  assert.ok(ctx.ChannelPromptContext?.some((entry) => entry.includes("Do NOT tell the user")));
+
+  // 2. Quoted media failure preserves the user's caption text while adding failure prompt context.
+  const quoteMsg = {
+    from_user_id: "sender",
+    item_list: [{ type: MessageItemType.TEXT, text_item: { text: "帮我核对这个账单" } }],
+  };
+  const quoteCtx = weixinMessageToMsgContext(quoteMsg, "acct", {
+    ...decryptFailed,
+    referencedMedia: true,
+  });
+  assert.equal(quoteCtx.Body, "帮我核对这个账单");
+  assert.ok(
+    quoteCtx.ChannelPromptContext?.some((entry) => entry.includes('"referenced_media":true')),
+  );
+
+  // 3. HTTP download failure surfaces download_failed (distinct from decrypt_failed).
+  context.mock.method(globalThis, "fetch", async () => new Response("error", { status: 502 }));
+  const httpFailed = await downloadMediaFromItem(
+    {
+      type: MessageItemType.FILE,
+      file_item: {
+        file_name: "账单.xlsx",
+        media: { full_url: "https://example.test/502", aes_key: key1.toString("base64") },
+      },
+    },
+    {
+      cdnBaseUrl: "https://example.test",
+      label: "inbound",
+      log: () => {},
+      errLog: () => {},
+      saveMedia: async () => ({ path: "unused" }),
+    },
+  );
+  assert.equal(httpFailed.fileDownloadFailure?.code, "download_failed");
+  const httpCtx = weixinMessageToMsgContext(fileMsg, "acct", httpFailed);
+  assert.equal(httpCtx.Body, "[文件下载失败: 账单.xlsx]");
+
+  // 4. processOneMessage checks sender authorization before downloading CDN media or touching fileKeyStore.
+  const processSource = fs.readFileSync(
+    path.join(stageDir, "dist", "src", "messaging", "process-message.js"),
+    "utf8",
+  );
+  const authIdx = processSource.indexOf("resolveWeixinInboundAuthorization(");
+  const downloadIdx = processSource.indexOf("downloadMediaFromItem(");
+  assert.ok(authIdx > 0 && downloadIdx > authIdx, "authorization must precede media download");
+});
 
 before(async () => {
   tempDir = fs.mkdtempSync(path.join(os.tmpdir(), "microclaw-weixin-sdk-"));
@@ -600,7 +914,10 @@ test("emitted dispatch aborts when the authenticated account generation changes"
     path.join(stageDir, "dist", "src", "messaging", "send.js"),
     "utf8",
   );
-  assert.match(sendSource, /assertSendActive\(opts\);\s*await sendMessageApi/g);
+  assert.match(
+    sendSource,
+    /assertSendActive\(opts\);\s*(?:const response = )?await sendMessageApi/g,
+  );
 
   const mediaSource = fs.readFileSync(
     path.join(stageDir, "dist", "src", "messaging", "send-media.js"),

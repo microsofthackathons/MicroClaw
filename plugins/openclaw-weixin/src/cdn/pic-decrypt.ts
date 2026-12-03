@@ -2,6 +2,16 @@ import { decryptAesEcb } from "./aes-ecb.js";
 import { buildCdnDownloadUrl, ENABLE_CDN_URL_FALLBACK } from "./cdn-url.js";
 import { logger } from "../util/logger.js";
 
+/** Error thrown when downloading raw bytes from Weixin CDN fails (network or non-2xx HTTP status). */
+export class CdnDownloadError extends Error {
+  readonly status?: number;
+  constructor(message: string, options?: { status?: number; cause?: unknown }) {
+    super(message, options?.cause !== undefined ? { cause: options.cause } : undefined);
+    this.name = "CdnDownloadError";
+    this.status = options?.status;
+  }
+}
+
 /**
  * Download raw bytes from the CDN (no decryption).
  */
@@ -15,16 +25,41 @@ async function fetchCdnBytes(url: string, label: string): Promise<Buffer> {
     logger.error(
       `${label}: fetch network error url=${url} err=${String(err)} cause=${String(cause)}`,
     );
-    throw err;
+    throw new CdnDownloadError(`${label}: fetch network error: ${String(err)}`, { cause: err });
   }
   logger.debug(`${label}: response status=${res.status} ok=${res.ok}`);
   if (!res.ok) {
     const body = await res.text().catch(() => "(unreadable)");
     const msg = `${label}: CDN download ${res.status} ${res.statusText} body=${body}`;
     logger.error(msg);
-    throw new Error(msg);
+    throw new CdnDownloadError(msg, { status: res.status });
   }
   return Buffer.from(await res.arrayBuffer());
+}
+
+function resolveCdnDownloadUrl(
+  encryptedQueryParam: string,
+  cdnBaseUrl: string,
+  label: string,
+  fullUrl?: string,
+): string {
+  if (fullUrl) {
+    return fullUrl;
+  }
+  if (ENABLE_CDN_URL_FALLBACK) {
+    return buildCdnDownloadUrl(encryptedQueryParam, cdnBaseUrl);
+  }
+  throw new CdnDownloadError(`${label}: fullUrl is required (CDN URL fallback is disabled)`);
+}
+
+/**
+ * Parse a 32-character hex string into a raw 16-byte AES-128 key.
+ * Returns null if the input is not a valid 16-byte hex key.
+ */
+export function parseHexAesKey(hex: string): Buffer | null {
+  const trimmed = hex.trim();
+  if (!/^[0-9a-fA-F]{32}$/.test(trimmed)) return null;
+  return Buffer.from(trimmed, "hex");
 }
 
 /**
@@ -37,7 +72,7 @@ async function fetchCdnBytes(url: string, label: string): Promise<Buffer> {
  * In the second case, base64-decoding yields 32 ASCII hex chars which must
  * then be parsed as hex to recover the actual 16-byte key.
  */
-function parseAesKey(aesKeyBase64: string, label: string): Buffer {
+export function parseAesKey(aesKeyBase64: string, label: string): Buffer {
   const decoded = Buffer.from(aesKeyBase64, "base64");
   if (decoded.length === 16) {
     return decoded;
@@ -46,9 +81,23 @@ function parseAesKey(aesKeyBase64: string, label: string): Buffer {
     // hex-encoded key: base64 → hex string → raw bytes
     return Buffer.from(decoded.toString("ascii"), "hex");
   }
-  const msg = `${label}: aes_key must decode to 16 raw bytes or 32-char hex string, got ${decoded.length} bytes (base64="${aesKeyBase64}")`;
+  const msg = `${label}: aes_key must decode to 16 raw bytes or 32-char hex string, got ${decoded.length} bytes`;
   logger.error(msg);
   throw new Error(msg);
+}
+
+/**
+ * Download raw bytes from the Weixin CDN without decrypting.
+ */
+export async function downloadCdnBytes(
+  encryptedQueryParam: string,
+  cdnBaseUrl: string,
+  label: string,
+  fullUrl?: string,
+): Promise<Buffer> {
+  const url = resolveCdnDownloadUrl(encryptedQueryParam, cdnBaseUrl, label, fullUrl);
+  logger.debug(`${label}: fetching url=${url}`);
+  return fetchCdnBytes(url, label);
 }
 
 /**
@@ -63,16 +112,7 @@ export async function downloadAndDecryptBuffer(
   fullUrl?: string,
 ): Promise<Buffer> {
   const key = parseAesKey(aesKeyBase64, label);
-  let url: string;
-  if (fullUrl) {
-    url = fullUrl;
-  } else if (ENABLE_CDN_URL_FALLBACK) {
-    url = buildCdnDownloadUrl(encryptedQueryParam, cdnBaseUrl);
-  } else {
-    throw new Error(`${label}: fullUrl is required (CDN URL fallback is disabled)`);
-  }
-  logger.debug(`${label}: fetching url=${url}`);
-  const encrypted = await fetchCdnBytes(url, label);
+  const encrypted = await downloadCdnBytes(encryptedQueryParam, cdnBaseUrl, label, fullUrl);
   logger.debug(`${label}: downloaded ${encrypted.byteLength} bytes, decrypting`);
   const decrypted = decryptAesEcb(encrypted, key);
   logger.debug(`${label}: decrypted ${decrypted.length} bytes`);
@@ -88,14 +128,5 @@ export async function downloadPlainCdnBuffer(
   label: string,
   fullUrl?: string,
 ): Promise<Buffer> {
-  let url: string;
-  if (fullUrl) {
-    url = fullUrl;
-  } else if (ENABLE_CDN_URL_FALLBACK) {
-    url = buildCdnDownloadUrl(encryptedQueryParam, cdnBaseUrl);
-  } else {
-    throw new Error(`${label}: fullUrl is required (CDN URL fallback is disabled)`);
-  }
-  logger.debug(`${label}: fetching url=${url}`);
-  return fetchCdnBytes(url, label);
+  return downloadCdnBytes(encryptedQueryParam, cdnBaseUrl, label, fullUrl);
 }
