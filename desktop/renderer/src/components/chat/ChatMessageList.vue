@@ -180,6 +180,10 @@
               {
                 'chat-bubble--image-only':
                   group.normalizedRole === 'user' && isImageOnlyMessage(msg),
+                'chat-bubble--attachment-only':
+                  group.normalizedRole === 'user' &&
+                  chatStore.getMessageAttachments(msg).length > 0 &&
+                  !getMessageText(msg),
               },
               { editable: group.normalizedRole === 'user' && !isEditingMessage(group, idx) },
             ]"
@@ -1157,17 +1161,17 @@ function handleEditKeydown(e: KeyboardEvent) {
   margin-bottom: 8px;
 }
 
-.chat-bubble.user.chat-bubble--image-only {
+.chat-bubble.user.chat-bubble--attachment-only {
   padding: 0;
   background: transparent;
   border-radius: 14px;
 }
 
-.chat-bubble.user.chat-bubble--image-only .chat-message-attachments {
+.chat-bubble.user.chat-bubble--attachment-only .chat-message-attachments {
   margin-bottom: 0;
 }
 
-.chat-bubble.user.chat-bubble--image-only.editable:hover {
+.chat-bubble.user.chat-bubble--attachment-only.editable:hover {
   filter: none;
 }
 

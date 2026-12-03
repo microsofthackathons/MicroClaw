@@ -1,10 +1,11 @@
 import { afterEach, describe, expect, it } from "vitest";
-import { mkdtemp, mkdir, readFile, rm, writeFile } from "fs/promises";
+import { mkdtemp, mkdir, readFile, rm, writeFile, symlink } from "fs/promises";
 import * as os from "os";
 import * as path from "path";
 import {
   prepareAttachmentForOpen,
   resolveInboundMediaPath,
+  resolveInboundMediaFile,
   sanitizeAttachmentFileName,
 } from "./attachment-open";
 
@@ -21,6 +22,67 @@ afterEach(async () => {
 });
 
 describe("attachment opening", () => {
+  it("opens nested managed quote files, but rejects encoded traversal and junction escapes", async () => {
+    const state = await makeTempDir();
+    const nested = path.join(state, "media", "inbound", "openclaw-weixin-quotes", "account");
+    await mkdir(nested, { recursive: true });
+    const file = path.join(nested, "账单.csv");
+    await writeFile(file, "data");
+    await expect(
+      resolveInboundMediaFile(
+        state,
+        "media://inbound/openclaw-weixin-quotes/account/%E8%B4%A6%E5%8D%95.csv",
+      ),
+    ).resolves.toBe(file);
+    await expect(resolveInboundMediaFile(state, file)).resolves.toBe(file);
+    for (const suffix of [
+      "a/../secret",
+      "a/%2e%2e/secret",
+      "a%2f..%2fsecret",
+      "a/%5csecret",
+      "a/%00secret",
+      "a/file:stream",
+      "a//file",
+      "/file",
+    ]) {
+      await expect(resolveInboundMediaFile(state, "media://inbound/" + suffix)).rejects.toThrow();
+    }
+    const outside = path.join(state, "outside");
+    await mkdir(outside);
+    await writeFile(path.join(outside, "secret.csv"), "private");
+    await symlink(outside, path.join(nested, "link"), "junction");
+    await expect(
+      resolveInboundMediaFile(
+        state,
+        "media://inbound/openclaw-weixin-quotes/account/link/secret.csv",
+      ),
+    ).rejects.toThrow("escaped its root");
+  });
+
+  it("falls back to staged files only in configured workspaces", async () => {
+    const state = await makeTempDir();
+    const workspace = await makeTempDir();
+    const folder = path.join(
+      workspace,
+      "media",
+      "inbound",
+      "openclaw-staged-666e073c-a291-4955-bd76-3d8a6a281613",
+    );
+    await mkdir(folder, { recursive: true });
+    await mkdir(path.join(state, "media", "inbound"), { recursive: true });
+    const staged = path.join(folder, "input-bill.csv");
+    await writeFile(staged, "original");
+    const request = { mediaPath: "media://inbound/expired.csv", fallbackMediaPath: staged };
+    await expect(resolveInboundMediaFile(state, request, [workspace])).resolves.toBe(staged);
+    await expect(resolveInboundMediaFile(state, request)).rejects.toThrow();
+    const privateFile = path.join(workspace, "media", "inbound", "private.csv");
+    await writeFile(privateFile, "private");
+    await expect(resolveInboundMediaFile(state, privateFile, [workspace])).rejects.toThrow();
+    await symlink(state, path.join(folder, "input-link.csv"), "junction");
+    await expect(
+      resolveInboundMediaFile(state, path.join(folder, "input-link.csv"), [workspace]),
+    ).rejects.toThrow("escaped its root");
+  });
   it("sanitizes temp filenames and writes validated base64 content", async () => {
     const tempDir = await makeTempDir();
     const outputPath = await prepareAttachmentForOpen(

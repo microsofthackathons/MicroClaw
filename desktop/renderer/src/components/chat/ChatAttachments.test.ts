@@ -27,6 +27,45 @@ describe("ChatAttachments", () => {
     content: "aGVsbG8=",
   };
 
+  it("opens nested quote references and reports expired files", async () => {
+    openAttachment.mockResolvedValueOnce({ ok: false, code: "attachment_unavailable" });
+    const file = {
+      ...attachment,
+      content: "",
+      mediaPath: "media://inbound/openclaw-weixin-quotes/account/bill.csv",
+      fileName: "账单.csv",
+      source: "weixin" as const,
+    };
+    const wrapper = mount(ChatAttachments, { props: { attachments: [file] } });
+    expect(wrapper.text()).toContain("CSV");
+    expect(wrapper.text()).toContain("From WeChat");
+    expect(wrapper.get(".chat-attachment__name").attributes("title")).toBe("账单.csv");
+    await wrapper.get(".chat-attachment").trigger("click");
+    expect(openAttachment).toHaveBeenCalledWith(file);
+    expect(wrapper.get('[role="status"]').text()).toContain("expired");
+    wrapper.unmount();
+  });
+
+  it("passes a validated fallback candidate to the image resolver", async () => {
+    const file = {
+      type: "image" as const,
+      mimeType: "image/png",
+      fileName: "photo.png",
+      size: 12,
+      content: "",
+      mediaPath: "media://inbound/old.png",
+      fallbackMediaPath:
+        "C:\\work\\media\\inbound\\openclaw-staged-666e073c-a291-4955-bd76-3d8a6a281613\\input-photo.png",
+    };
+    const wrapper = mount(ChatAttachments, { props: { attachments: [file] } });
+    await flushPromises();
+    expect(readImage).toHaveBeenCalledWith({
+      mediaPath: file.mediaPath,
+      fallbackMediaPath: file.fallbackMediaPath,
+    });
+    wrapper.unmount();
+  });
+
   it("opens a content-bearing attachment when its card is clicked", async () => {
     const wrapper = mount(ChatAttachments, {
       props: { attachments: [attachment] },

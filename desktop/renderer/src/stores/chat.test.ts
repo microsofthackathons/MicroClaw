@@ -2455,6 +2455,41 @@ describe("useChatStore — attachments", () => {
     ).toBe("");
   });
 
+  it("retains portable and staged attachment references with the original metadata", () => {
+    const store = useChatStore();
+    const staged =
+      "C:\\work\\media\\inbound\\openclaw-staged-666e073c-a291-4955-bd76-3d8a6a281613\\input-bill.csv";
+    const portable = "media://inbound/openclaw-weixin-quotes/account/bill.csv";
+    const message = {
+      role: "user",
+      content:
+        '[文件]\n<file name="bill.csv">\n<<<EXTERNAL_UNTRUSTED_CONTENT id="test">>>\n' +
+        "交易".repeat(5000) +
+        "\n...(truncated)...",
+      __openclaw: {
+        transport: { channel: "openclaw-weixin" },
+        media: [
+          {
+            path: staged,
+            url: portable,
+            fileName: "原始账单.csv",
+            contentType: "text/csv; charset=gb18030",
+            sizeBytes: 12771,
+          },
+        ],
+      },
+    };
+    expect(store.extractText(message)).toBe("");
+    expect(store.getMessageAttachments(message)[0]).toMatchObject({
+      fileName: "原始账单.csv",
+      mediaPath: portable,
+      fallbackMediaPath: staged,
+      size: 12771,
+      source: "weixin",
+    });
+    expect(store.extractText({ role: "user", content: message.content })).toBe(message.content);
+  });
+
   it("refreshes the media reference when canonical history metadata changes", async () => {
     const store = useChatStore();
     const message = {

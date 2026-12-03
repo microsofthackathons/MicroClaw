@@ -9700,26 +9700,48 @@ function registerIpcHandlers(): void {
     return shell.openExternal(url);
   });
 
+  const attachmentWorkspaceDirs = () => {
+    const config = readConfig() ?? {};
+    return listConfiguredAgents(config).map(({ id }) =>
+      resolveAgentPersonaWorkspace(config, getOpenClawStateDir(), { id }),
+    );
+  };
+  const attachmentFailure = (error: unknown) => ({
+    ok: false,
+    error: error instanceof Error ? error.message : String(error),
+    ...((error as NodeJS.ErrnoException)?.code === "ENOENT"
+      ? { code: "attachment_unavailable" }
+      : {}),
+  });
   ipcMain.handle("attachment:read-image", async (event, mediaPath: unknown) => {
     assertTrustedRendererIpc(event);
     try {
-      return { ok: true, dataUrl: await readInboundImage(mediaPath, getOpenClawStateDir()) };
+      return {
+        ok: true,
+        dataUrl: await readInboundImage(
+          mediaPath,
+          getOpenClawStateDir(),
+          attachmentWorkspaceDirs(),
+        ),
+      };
     } catch (error) {
-      return { ok: false, error: error instanceof Error ? error.message : String(error) };
+      return attachmentFailure(error);
     }
   });
 
-  ipcMain.handle("attachment:open", async (_event, request: unknown) => {
+  ipcMain.handle("attachment:open", async (event, request: unknown) => {
+    assertTrustedRendererIpc(event);
     try {
       const targetPath = await prepareAttachmentForOpen(
         request,
         app.getPath("temp"),
         getOpenClawStateDir(),
+        attachmentWorkspaceDirs(),
       );
       const error = await shell.openPath(targetPath);
       return error ? { ok: false, error } : { ok: true };
     } catch (error) {
-      return { ok: false, error: error instanceof Error ? error.message : String(error) };
+      return attachmentFailure(error);
     }
   });
 

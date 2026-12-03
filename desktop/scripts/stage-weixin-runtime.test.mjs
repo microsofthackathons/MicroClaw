@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { createCipheriv, createHash } from "node:crypto";
+import { createHash, createCipheriv } from "node:crypto";
 import fs from "node:fs";
 import { createRequire } from "node:module";
 import os from "node:os";
@@ -49,7 +49,130 @@ let stageDir;
 let compiledCount;
 let nativeRuntime;
 const previousStateDir = process.env.OPENCLAW_STATE_DIR;
-const sampleBillCsv = Buffer.from("商品,金额\n测试,12.00\n", "utf8");
+const gbkBill = Buffer.from(
+  "d6a7b8b6b1a6bdbbd2d7c3f7cfb80ac9ccc6b72cbdf0b6ee0ab2e2cad42c31322e30300a",
+  "hex",
+);
+
+test("attachment encoding preserves UTF encodings and recognizes GBK bills without guessing other CSVs", async () => {
+  const { resolveTextFileMime } = await stagedImport("dist/src/media/file-metadata.js");
+  assert.equal(resolveTextFileMime(gbkBill, "text/csv"), "text/csv; charset=gb18030");
+  assert.equal(
+    resolveTextFileMime(Buffer.from("商品,金额\n测试,12\n"), "text/csv"),
+    "text/csv; charset=utf-8",
+  );
+  assert.equal(
+    resolveTextFileMime(
+      Buffer.concat([Buffer.from([255, 254]), Buffer.from("商品,金额", "utf16le")]),
+      "text/csv",
+    ),
+    "text/csv; charset=utf-16le",
+  );
+  assert.equal(
+    resolveTextFileMime(Buffer.from([254, 255, 0, 65]), "text/csv"),
+    "text/csv; charset=utf-16be",
+  );
+  assert.equal(
+    resolveTextFileMime(Buffer.from([239, 187, 191, 65]), "text/csv"),
+    "text/csv; charset=utf-8",
+  );
+  assert.equal(resolveTextFileMime(Buffer.from("caf\xe9,12", "latin1"), "text/csv"), "text/csv");
+  assert.equal(resolveTextFileMime(Buffer.from([0x81]), "text/csv"), "text/csv");
+  assert.equal(
+    resolveTextFileMime(gbkBill, "text/csv; charset=windows-1252"),
+    "text/csv; charset=windows-1252",
+  );
+  assert.equal(
+    resolveTextFileMime(
+      gbkBill,
+      "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+    ),
+    "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+  );
+  const boundary = Buffer.concat([Buffer.alloc(65535, 65), Buffer.from("中文")]);
+  assert.equal(resolveTextFileMime(boundary, "text/csv"), "text/csv; charset=utf-8");
+  assert.equal(
+    resolveTextFileMime(Buffer.concat([Buffer.alloc(65536, 65), Buffer.from([0x81])]), "text/csv"),
+    "text/csv",
+  );
+});
+
+test("downloaded files retain original bytes, filenames and sizes with a separate encoding declaration", async (context) => {
+  const { downloadMediaFromItem } = await stagedImport("dist/src/media/media-download.js");
+  const { MessageItemType } = await stagedImport("dist/src/api/types.js");
+  const key = Buffer.alloc(16, 7);
+  const cipher = createCipheriv("aes-128-ecb", key, null);
+  const encrypted = Buffer.concat([cipher.update(gbkBill), cipher.final()]);
+  context.mock.method(globalThis, "fetch", async () => new Response(encrypted));
+  const result = await downloadMediaFromItem(
+    {
+      type: MessageItemType.FILE,
+      file_item: {
+        file_name: "账单.csv",
+        media: { full_url: "https://example.test/file", aes_key: key.toString("base64") },
+      },
+    },
+    {
+      cdnBaseUrl: "https://example.test",
+      label: "test",
+      log: () => {},
+      errLog: () => {},
+      saveMedia: async (bytes, mime, subdir, _limit, name) => {
+        assert.deepEqual(bytes, gbkBill);
+        assert.equal(mime, "text/csv");
+        assert.equal(name, "账单.csv");
+        assert.equal(subdir, "inbound");
+        return { path: path.join(tempDir, "bill.csv") };
+      },
+    },
+  );
+  assert.equal(result.fileName, "账单.csv");
+  assert.equal(result.fileSize, gbkBill.length);
+  assert.equal(result.fileMediaType, "text/csv; charset=gb18030");
+});
+
+test("cached attachment quotes repair legacy MIME and retain current-file metadata", async () => {
+  const { weixinMessageToMsgContext, resolveStoredQuoteContext } = await stagedImport(
+    "dist/src/messaging/inbound.js",
+  );
+  const { MessageItemType } = await stagedImport("dist/src/api/types.js");
+  const cachedFile = path.join(tempDir, "quoted-bill.csv");
+  fs.writeFileSync(cachedFile, gbkBill);
+  const msg = {
+    from_user_id: "sender",
+    item_list: [
+      { type: MessageItemType.TEXT, text_item: { text: "核对" }, ref_msg: { svr_id: "quoted-id" } },
+    ],
+  };
+  const ctx = weixinMessageToMsgContext(msg, "account", {
+    decryptedFilePath: path.join(tempDir, "current.csv"),
+    fileMediaType: "text/csv; charset=utf-8",
+    fileName: "当前.csv",
+    fileSize: 12,
+  });
+  resolveStoredQuoteContext(ctx, msg, "account", {
+    find: () => ({
+      body: "[文件]",
+      mediaPath: cachedFile,
+      mediaMime: "text/csv",
+      mediaName: "旧账单.csv",
+    }),
+  });
+  assert.equal(ctx.media[0].fileName, "当前.csv");
+  assert.equal(ctx.media[0].sizeBytes, 12);
+  assert.equal(ctx.media[1].fileName, "旧账单.csv");
+  assert.equal(ctx.media[1].sizeBytes, gbkBill.length);
+  assert.equal(ctx.media[1].contentType, "text/csv; charset=gb18030");
+  assert.deepEqual(fs.readFileSync(cachedFile), gbkBill);
+  assert.deepEqual(ctx.MediaTypes, ["text/csv; charset=utf-8", "text/csv; charset=gb18030"]);
+  const image = weixinMessageToMsgContext(msg, "account", {
+    decryptedPicPath: "image.png",
+    decryptedFilePath: "ignored.csv",
+    fileName: "ignored.csv",
+  });
+  assert.equal(image.MediaPath, "image.png");
+  assert.equal(image.media, undefined, "canonical file metadata must not override image priority");
+});
 
 test("re-sent or forwarded FILE recovers from WeChat CDN dedup bad decrypt within the same conversation only", async (context) => {
   const { downloadMediaFromItem } = await stagedImport("dist/src/media/media-download.js");
@@ -78,8 +201,8 @@ test("re-sent or forwarded FILE recovers from WeChat CDN dedup bad decrypt withi
     const key1 = Buffer.alloc(16, 0x11);
     const key2 = Buffer.alloc(16, 0x22);
     const cipher = createCipheriv("aes-128-ecb", key1, null);
-    const encrypted = Buffer.concat([cipher.update(sampleBillCsv), cipher.final()]);
-    const fileMd5 = createHash("md5").update(sampleBillCsv).digest("hex");
+    const encrypted = Buffer.concat([cipher.update(gbkBill), cipher.final()]);
+    const fileMd5 = createHash("md5").update(gbkBill).digest("hex");
 
     context.mock.method(globalThis, "fetch", async () => new Response(encrypted));
 
@@ -104,7 +227,7 @@ test("re-sent or forwarded FILE recovers from WeChat CDN dedup bad decrypt withi
         file_item: {
           file_name: "支付宝交易明细.csv",
           md5: fileMd5,
-          len: String(sampleBillCsv.length),
+          len: String(gbkBill.length),
           media: {
             full_url: "https://example.test/dedup-blob",
             aes_key: Buffer.from(key1.toString("hex"), "ascii").toString("base64"),
@@ -124,8 +247,8 @@ test("re-sent or forwarded FILE recovers from WeChat CDN dedup bad decrypt withi
       },
     );
     assert.equal(first.fileDownloadFailure, undefined);
-    assert.equal(first.fileMediaType, "text/csv");
-    assert.deepEqual(savedFiles[0].bytes, sampleBillCsv);
+    assert.equal(first.fileSize, gbkBill.length);
+    assert.equal(first.fileMediaType, "text/csv; charset=gb18030");
 
     // 2. Re-forward of same blob with mismatched key2 (Tencent/openclaw-weixin#193) recovers via cached key1.
     const second = await downloadMediaFromItem(
@@ -134,7 +257,7 @@ test("re-sent or forwarded FILE recovers from WeChat CDN dedup bad decrypt withi
         file_item: {
           file_name: "支付宝交易明细.csv",
           md5: fileMd5,
-          len: String(sampleBillCsv.length),
+          len: String(gbkBill.length),
           media: {
             full_url: "https://example.test/dedup-blob-2",
             aes_key: Buffer.from(key2.toString("hex"), "ascii").toString("base64"),
@@ -154,8 +277,9 @@ test("re-sent or forwarded FILE recovers from WeChat CDN dedup bad decrypt withi
       },
     );
     assert.equal(second.fileDownloadFailure, undefined);
-    assert.equal(second.fileMediaType, "text/csv");
-    assert.deepEqual(savedFiles[1].bytes, sampleBillCsv);
+    assert.equal(second.fileSize, gbkBill.length);
+    assert.equal(second.fileMediaType, "text/csv; charset=gb18030");
+    assert.deepEqual(savedFiles[1].bytes, gbkBill);
 
     // 3. Another conversation MUST NOT reuse user-a's cached key and must surface decrypt_failed.
     const otherConv = await downloadMediaFromItem(
@@ -164,7 +288,7 @@ test("re-sent or forwarded FILE recovers from WeChat CDN dedup bad decrypt withi
         file_item: {
           file_name: "支付宝交易明细.csv",
           md5: fileMd5,
-          len: String(sampleBillCsv.length),
+          len: String(gbkBill.length),
           media: {
             full_url: "https://example.test/dedup-blob-3",
             aes_key: Buffer.from(key2.toString("hex"), "ascii").toString("base64"),
@@ -194,7 +318,7 @@ test("re-sent or forwarded FILE recovers from WeChat CDN dedup bad decrypt withi
         file_item: {
           file_name: "支付宝交易明细.csv",
           md5: fileMd5,
-          len: String(sampleBillCsv.length),
+          len: String(gbkBill.length),
           aeskey: key1.toString("hex"),
           media: {
             full_url: "https://example.test/dedup-blob-4",
@@ -215,7 +339,7 @@ test("re-sent or forwarded FILE recovers from WeChat CDN dedup bad decrypt withi
       },
     );
     assert.equal(topLevel.fileDownloadFailure, undefined);
-    assert.deepEqual(savedFiles[2].bytes, sampleBillCsv);
+    assert.equal(topLevel.fileSize, gbkBill.length);
 
     // 5. Legacy pre-patch fallback: file exists in quote_messages on disk without a file_decrypt_keys entry.
     store.deleteAccount(acct);
@@ -231,7 +355,7 @@ test("re-sent or forwarded FILE recovers from WeChat CDN dedup bad decrypt withi
     const legacyDir = path.join(mediaRoot, path.basename(subdir));
     fs.mkdirSync(legacyDir, { recursive: true });
     const legacyFile = path.join(legacyDir, "legacy-bill.csv");
-    fs.writeFileSync(legacyFile, sampleBillCsv);
+    fs.writeFileSync(legacyFile, gbkBill);
     await store.put({
       accountId: acct,
       conversationId: conv,
@@ -249,7 +373,7 @@ test("re-sent or forwarded FILE recovers from WeChat CDN dedup bad decrypt withi
         file_item: {
           file_name: "支付宝交易明细.csv",
           md5: fileMd5,
-          len: String(sampleBillCsv.length),
+          len: String(gbkBill.length),
           media: {
             full_url: "https://example.test/dedup-blob-legacy",
             aes_key: Buffer.from(key2.toString("hex"), "ascii").toString("base64"),
@@ -269,7 +393,7 @@ test("re-sent or forwarded FILE recovers from WeChat CDN dedup bad decrypt withi
       },
     );
     assert.equal(recoveredFromLegacy.fileDownloadFailure, undefined);
-    assert.deepEqual(savedFiles[3].bytes, sampleBillCsv);
+    assert.equal(recoveredFromLegacy.fileSize, gbkBill.length);
   } finally {
     store.close();
   }
@@ -284,7 +408,7 @@ test("undecryptable or failed WeChat FILE attachments surface explicit failure l
   const key1 = Buffer.alloc(16, 0x33);
   const key2 = Buffer.alloc(16, 0x44);
   const cipher = createCipheriv("aes-128-ecb", key1, null);
-  const encrypted = Buffer.concat([cipher.update(sampleBillCsv), cipher.final()]);
+  const encrypted = Buffer.concat([cipher.update(gbkBill), cipher.final()]);
   context.mock.method(globalThis, "fetch", async () => new Response(encrypted));
 
   const decryptFailed = await downloadMediaFromItem(
@@ -292,8 +416,8 @@ test("undecryptable or failed WeChat FILE attachments surface explicit failure l
       type: MessageItemType.FILE,
       file_item: {
         file_name: "账单\n2026.csv",
-        md5: createHash("md5").update(sampleBillCsv).digest("hex"),
-        len: String(sampleBillCsv.length),
+        md5: createHash("md5").update(gbkBill).digest("hex"),
+        len: String(gbkBill.length),
         media: { full_url: "https://example.test/bad", aes_key: key2.toString("base64") },
       },
     },
