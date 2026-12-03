@@ -945,6 +945,9 @@ export function ensureAgentPersonasConfig(
     if (defaultAgentId === legacyId) defaultAgentId = migration.targetId;
   }
 
+  const soleExplicitAgentId =
+    agents.ownership === "explicit" && entries.length === 1 ? entries[0].id : undefined;
+
   for (const persona of personas) {
     if (normalizedIds.has(persona.id)) continue;
     const entry: { id: string } & Record<string, unknown> = {
@@ -992,6 +995,10 @@ export function ensureAgentPersonasConfig(
     }
   }
 
+  const synthesizedAliases: Array<{
+    target: { id: string } & Record<string, unknown>;
+    alias: { id: string } & Record<string, unknown>;
+  }> = [];
   for (const [legacyId, targetId] of Object.entries(LEGACY_AGENT_ID_ALIASES)) {
     const target = entries.find((entry) => entry.id === targetId);
     if (!target || entries.some((entry) => entry.id === legacyId)) continue;
@@ -1002,11 +1009,46 @@ export function ensureAgentPersonasConfig(
     };
     delete alias.default;
     entries.push(alias);
+    synthesizedAliases.push({ target, alias });
   }
 
   config.agents = agents;
   const roster = entries.map((entry) => ({ id: entry.id, config: entry }));
   const ownershipChanged = ensureExplicitAgentOwnership(config, roster, defaultAgentId, stateDir);
+  if (synthesizedAliases.length > 0) {
+    const defaults = isRecord(agents.defaults) ? agents.defaults : {};
+    const defaultWorkspace =
+      typeof defaults.workspace === "string" && defaults.workspace.trim()
+        ? defaults.workspace.trim()
+        : undefined;
+    const effectiveDefaultAgentId =
+      agents.ownership === "explicit" ? soleExplicitAgentId : defaultAgentId;
+    for (const { target, alias } of synthesizedAliases) {
+      if (typeof target.name !== "string" || !target.name.trim()) {
+        const persona = getAgentPersona(target.id);
+        if (persona) {
+          target.name = persona.name;
+          alias.name = persona.name;
+        }
+      }
+      // Materialize implicit canonical workspaces before saving synthesized aliases so
+      // legacy aliases never resolve to a distinct directory or trigger false migration.
+      if (
+        target.workspace === undefined ||
+        (typeof target.workspace === "string" && !target.workspace.trim())
+      ) {
+        target.workspace =
+          target.id === effectiveDefaultAgentId
+            ? (defaultWorkspace ?? path.join(stateDir, "workspace"))
+            : defaultWorkspace
+              ? path.join(defaultWorkspace, target.id)
+              : path.join(stateDir, `workspace-${target.id}`);
+      }
+      if (typeof target.workspace === "string" && target.workspace.trim()) {
+        alias.workspace = target.workspace;
+      }
+    }
+  }
   const rosterChanged = writeAgentRoster(agents, roster);
   return { changed: ownershipChanged || rosterChanged };
 }

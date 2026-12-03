@@ -908,6 +908,51 @@ Keep this section.
     expect(ensureAgentPersonasConfig(config, stateDir).changed).toBe(false);
   });
 
+  it("materializes an implicit workspace onto a canonical agent and its synthesized alias idempotently", () => {
+    const stateDir = createStateDir();
+    const config = {
+      agents: {
+        ownership: "explicit",
+        defaults: { workspace: path.join(stateDir, "workspace") },
+        entries: {
+          main: { skills: [] },
+          "office-artisan": { skills: [] },
+        },
+      },
+    };
+
+    expect(ensureAgentPersonasConfig(config, stateDir).changed).toBe(true);
+    const expectedWorkspace = path.join(stateDir, "workspace", "office-artisan");
+    expect(agentList(config).find((entry) => entry.id === "office-artisan")).toMatchObject({
+      workspace: expectedWorkspace,
+    });
+    expect(agentList(config).find((entry) => entry.id === "painter")).toMatchObject({
+      workspace: expectedWorkspace,
+    });
+    expect(ensureAgentPersonasConfig(config, stateDir).changed).toBe(false);
+  });
+
+  it("copies the owner workspace to a synthesized alias when ownership migration runs", () => {
+    const stateDir = createStateDir();
+    const config = {
+      agents: {
+        entries: {
+          "office-artisan": { name: "Office Artisan" },
+        },
+      },
+    };
+
+    expect(ensureAgentPersonasConfig(config, stateDir).changed).toBe(true);
+    const expectedWorkspace = path.join(stateDir, "workspace");
+    expect(agentList(config).find((entry) => entry.id === "office-artisan")).toMatchObject({
+      workspace: expectedWorkspace,
+    });
+    expect(agentList(config).find((entry) => entry.id === "painter")).toMatchObject({
+      workspace: expectedWorkspace,
+    });
+    expect(ensureAgentPersonasConfig(config, stateDir).changed).toBe(false);
+  });
+
   it("keeps canonical Dr. Pulse settings while filling missing legacy fields", () => {
     const stateDir = createStateDir();
     const legacyWorkspace = path.join(stateDir, "custom-master");
