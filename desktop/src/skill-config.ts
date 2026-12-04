@@ -4,11 +4,7 @@
 // here (rather than inline in each handler) gives a single source of truth and lets
 // the behaviour be unit-tested without the Electron/IPC harness.
 
-import {
-  canonicalAgentId,
-  LEGACY_AGENT_ID_ALIASES,
-  resolveSkillFilterNames,
-} from "./agent-catalog";
+import { resolveSkillFilterNames } from "./agent-catalog";
 import { readAgentRoster } from "./agent-roster";
 
 /** A single per-agent configuration. */
@@ -50,23 +46,11 @@ export function applyAgentSkillsToConfig(
   if (roster.length === 0) {
     throw new Error("No configured agents to update");
   }
-  const canonicalId = canonicalAgentId(agentId);
-  const entry = roster.find((candidate) => candidate.id === canonicalId);
+  const entry = roster.find((candidate) => candidate.id === agentId);
   if (!entry) {
     throw new Error(`Unknown agent "${agentId}"`);
   }
-  const resolvedSkills = resolveSkillFilterNames(skillIds);
-  const synchronizedIds = new Set([
-    canonicalId,
-    ...Object.entries(LEGACY_AGENT_ID_ALIASES)
-      .filter(([, targetId]) => targetId === canonicalId)
-      .map(([legacyId]) => legacyId),
-  ]);
-  for (const candidate of roster) {
-    if (synchronizedIds.has(candidate.id)) {
-      candidate.config.skills = [...resolvedSkills];
-    }
-  }
+  entry.config.skills = resolveSkillFilterNames(skillIds);
 }
 
 /**

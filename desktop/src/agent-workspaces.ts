@@ -2,7 +2,6 @@ import { createHash, randomUUID } from "node:crypto";
 import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
-import { canonicalAgentId, LEGACY_AGENT_ID_ALIASES } from "./agent-catalog";
 import {
   resolveAgentPersonaWorkspace,
   resolveUserPath,
@@ -46,24 +45,15 @@ export function planAgentWorkspaces(
       throw new Error(`Invalid workspace configuration for agent "${id}"`);
     }
     const hasWorkspace = typeof entry.workspace === "string" && !!entry.workspace.trim();
-    const canonicalId = canonicalAgentId(id);
-    if (!/^[a-z0-9][a-z0-9_-]{0,63}$/.test(canonicalId)) {
+    if (!/^[a-z0-9][a-z0-9_-]{0,63}$/.test(id)) {
       throw new Error(`Invalid workspace agent id "${id}"`);
     }
     const current = resolveAgentPersonaWorkspace(original, stateDir, { id }, env, homeDir, cwd);
-    const destination = path.join(parent, canonicalId);
-    const ids = [
-      canonicalId,
-      ...Object.entries(LEGACY_AGENT_ID_ALIASES)
-        .filter(([, target]) => target === canonicalId)
-        .map(([alias]) => alias),
-    ];
+    const destination = path.join(parent, id);
     const legacy = [
       path.join(stateDir, "workspace"),
-      ...ids.flatMap((agentId) => [
-        path.join(stateDir, `workspace-${agentId}`),
-        path.join(stateDir, "workspace", agentId),
-      ]),
+      path.join(stateDir, `workspace-${id}`),
+      path.join(stateDir, "workspace", id),
     ].some((candidate) => pathKey(candidate) === pathKey(current));
     const managed =
       legacy ||
@@ -77,7 +67,7 @@ export function planAgentWorkspaces(
     const source = legacy ? current : null;
     const previous = workspaces.get(pathKey(destination));
     if (previous?.source && source && pathKey(previous.source) !== pathKey(source)) {
-      throw new Error(`Agent aliases have conflicting legacy workspaces for "${canonicalId}"`);
+      throw new Error(`Conflicting legacy workspaces for "${id}"`);
     }
     workspaces.set(pathKey(destination), {
       source: previous?.source ?? source,

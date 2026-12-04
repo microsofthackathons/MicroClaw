@@ -1382,7 +1382,8 @@ export default {
   "agentDelete.failed": "未能确认删除完成：{error}",
   "agentMarket.cancel": "取消",
   "agentMarket.removeTitle": "移除智能体",
-  "agentMarket.removeConfirm": "从 MicroClaw 中移除 {name}？现有对话和工作区文件将会保留。",
+  "agentMarket.removeConfirm":
+    "从 MicroClaw 中移除 {name}？这会停止其运行中的任务，移除相关定时任务、绑定和对话记录。工作区文件会保留。",
   "agentMarket.removeSuccess": "已移除 {name}。",
   "agentMarket.removeFailed": "无法从 OpenClaw 移除智能体，请重试。",
   "agentCatalog.pageTitle": "智能体目录",

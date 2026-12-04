@@ -5,7 +5,6 @@ import {
   AGENT_CATALOG,
   DEFAULT_AGENT_IDS,
   getAgentOwnedSkillIds,
-  LEGACY_AGENT_ID_ALIASES,
   matchesSkill,
   resolveSkillFilterNames,
 } from "./agent-catalog";
@@ -770,43 +769,6 @@ function createAgentEntry(persona: AgentPersona, stateDir: string): Record<strin
   return entry;
 }
 
-const LEGACY_AGENT_MIGRATIONS: Readonly<
-  Record<
-    string,
-    {
-      targetId: string;
-      defaultName: string;
-      implicitWorkspaceDirName?: string;
-      preferLegacyOverTargetDefaults?: boolean;
-    }
-  >
-> = {
-  "growth-hacker": {
-    targetId: "intel-analyst",
-    defaultName: "Growth Hacker",
-  },
-  master: {
-    targetId: "dr-pulse",
-    defaultName: "Master",
-  },
-  leopard: {
-    targetId: "market-sentinel",
-    defaultName: "Leopard",
-    implicitWorkspaceDirName: "workspace-leopard",
-  },
-  painter: {
-    targetId: "office-artisan",
-    defaultName: "Painter",
-    implicitWorkspaceDirName: "workspace-painter",
-  },
-  singer: {
-    targetId: "creative-muse",
-    defaultName: "Singer",
-    implicitWorkspaceDirName: "workspace-singer",
-    preferLegacyOverTargetDefaults: true,
-  },
-};
-
 export function ensureAgentPersonasConfig(
   config: AgentRosterConfig,
   stateDir: string,
@@ -890,63 +852,7 @@ export function ensureAgentPersonasConfig(
 
   const sourceDefault =
     sourceEntries.find((entry) => entry.config.default === true) ?? sourceEntries[0];
-  let defaultAgentId = sourceDefault ? normalizeAgentId(sourceDefault.id) : "main";
-
-  for (const [legacyId, migration] of Object.entries(LEGACY_AGENT_MIGRATIONS)) {
-    const legacy = normalizedIds.get(legacyId);
-    if (!legacy) continue;
-
-    const persona = getAgentPersona(migration.targetId);
-    if (!persona) {
-      throw new Error(`Unknown agent migration target "${migration.targetId}"`);
-    }
-    if (migration.implicitWorkspaceDirName && !Object.hasOwn(legacy.entry, "workspace")) {
-      legacy.entry.workspace = path.join(stateDir, migration.implicitWorkspaceDirName);
-    }
-
-    const existingTarget = normalizedIds.get(migration.targetId);
-    let targetEntry: { id: string } & Record<string, unknown>;
-    if (existingTarget) {
-      targetEntry = existingTarget.entry;
-      const targetDefaults = createAgentEntry(persona, stateDir);
-      for (const [key, value] of Object.entries(legacy.entry)) {
-        if (key === "id") continue;
-        const targetHasDefault =
-          migration.preferLegacyOverTargetDefaults &&
-          Object.hasOwn(targetDefaults, key) &&
-          JSON.stringify(targetEntry[key]) === JSON.stringify(targetDefaults[key]);
-        if (!Object.hasOwn(targetEntry, key) || targetHasDefault) {
-          targetEntry[key] = value;
-        }
-      }
-      entries.splice(entries.indexOf(legacy.entry), 1);
-    } else {
-      targetEntry = legacy.entry;
-      targetEntry.id = migration.targetId;
-      normalizedIds.set(migration.targetId, {
-        ...legacy,
-        rawId: migration.targetId,
-        entry: targetEntry,
-      });
-    }
-    normalizedIds.delete(legacyId);
-
-    if (
-      typeof targetEntry.name !== "string" ||
-      !targetEntry.name.trim() ||
-      targetEntry.name === migration.defaultName
-    ) {
-      targetEntry.name = persona.name;
-    }
-    if (!Object.hasOwn(targetEntry, "workspace")) {
-      const workspace = getAgentWorkspacePath(stateDir, persona);
-      if (workspace) targetEntry.workspace = workspace;
-    }
-    if (defaultAgentId === legacyId) defaultAgentId = migration.targetId;
-  }
-
-  const soleExplicitAgentId =
-    agents.ownership === "explicit" && entries.length === 1 ? entries[0].id : undefined;
+  const defaultAgentId = sourceDefault ? normalizeAgentId(sourceDefault.id) : "main";
 
   for (const persona of personas) {
     if (normalizedIds.has(persona.id)) continue;
@@ -995,60 +901,9 @@ export function ensureAgentPersonasConfig(
     }
   }
 
-  const synthesizedAliases: Array<{
-    target: { id: string } & Record<string, unknown>;
-    alias: { id: string } & Record<string, unknown>;
-  }> = [];
-  for (const [legacyId, targetId] of Object.entries(LEGACY_AGENT_ID_ALIASES)) {
-    const target = entries.find((entry) => entry.id === targetId);
-    if (!target || entries.some((entry) => entry.id === legacyId)) continue;
-    const alias: { id: string } & Record<string, unknown> = {
-      ...target,
-      id: legacyId,
-      ...(Array.isArray(target.skills) ? { skills: [...target.skills] } : {}),
-    };
-    delete alias.default;
-    entries.push(alias);
-    synthesizedAliases.push({ target, alias });
-  }
-
   config.agents = agents;
   const roster = entries.map((entry) => ({ id: entry.id, config: entry }));
   const ownershipChanged = ensureExplicitAgentOwnership(config, roster, defaultAgentId, stateDir);
-  if (synthesizedAliases.length > 0) {
-    const defaults = isRecord(agents.defaults) ? agents.defaults : {};
-    const defaultWorkspace =
-      typeof defaults.workspace === "string" && defaults.workspace.trim()
-        ? defaults.workspace.trim()
-        : undefined;
-    const effectiveDefaultAgentId =
-      agents.ownership === "explicit" ? soleExplicitAgentId : defaultAgentId;
-    for (const { target, alias } of synthesizedAliases) {
-      if (typeof target.name !== "string" || !target.name.trim()) {
-        const persona = getAgentPersona(target.id);
-        if (persona) {
-          target.name = persona.name;
-          alias.name = persona.name;
-        }
-      }
-      // Materialize implicit canonical workspaces before saving synthesized aliases so
-      // legacy aliases never resolve to a distinct directory or trigger false migration.
-      if (
-        target.workspace === undefined ||
-        (typeof target.workspace === "string" && !target.workspace.trim())
-      ) {
-        target.workspace =
-          target.id === effectiveDefaultAgentId
-            ? (defaultWorkspace ?? path.join(stateDir, "workspace"))
-            : defaultWorkspace
-              ? path.join(defaultWorkspace, target.id)
-              : path.join(stateDir, `workspace-${target.id}`);
-      }
-      if (typeof target.workspace === "string" && target.workspace.trim()) {
-        alias.workspace = target.workspace;
-      }
-    }
-  }
   const rosterChanged = writeAgentRoster(agents, roster);
   return { changed: ownershipChanged || rosterChanged };
 }
@@ -1056,15 +911,12 @@ export function ensureAgentPersonasConfig(
 export function listConfiguredAgents(
   config: AgentRosterConfig,
 ): Array<{ id: string; name: string }> {
-  return readAgentRoster(config.agents).flatMap(({ id: rawId, config: candidate }) => {
+  return readAgentRoster(config.agents).map(({ id: rawId, config: candidate }) => {
     const id = normalizeAgentId(rawId);
-    if (Object.hasOwn(LEGACY_AGENT_ID_ALIASES, id)) return [];
-    return [
-      {
-        id,
-        name: typeof candidate.name === "string" && candidate.name.trim() ? candidate.name : id,
-      },
-    ];
+    return {
+      id,
+      name: typeof candidate.name === "string" && candidate.name.trim() ? candidate.name : id,
+    };
   });
 }
 
@@ -1081,14 +933,8 @@ export function removeConfiguredAgent(
   }
 
   let removed = false;
-  const legacyAliases = new Set(
-    Object.entries(LEGACY_AGENT_ID_ALIASES)
-      .filter(([, targetId]) => targetId === normalizedId)
-      .map(([legacyId]) => legacyId),
-  );
   const remaining = readAgentRoster(config.agents).filter(({ id }) => {
-    const candidateId = normalizeAgentId(id);
-    if (candidateId !== normalizedId && !legacyAliases.has(candidateId)) return true;
+    if (normalizeAgentId(id) !== normalizedId) return true;
     removed = true;
     return false;
   });

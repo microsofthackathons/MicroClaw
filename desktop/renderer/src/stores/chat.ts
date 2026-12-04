@@ -3,7 +3,6 @@ import { ref, computed, reactive, watch } from "vue";
 import { useSessionStore } from "./sessions";
 import { redactPii } from "@/utils/pii-scanner";
 import { hydratePrivacyControls, privacyControlsToScanOptions } from "@/utils/privacy-settings";
-import { canonicalAgentId } from "../../../src/agent-catalog";
 import { isMainSessionKey } from "../../../src/main-session-key";
 import { ChatRunTracker } from "./chat-run-tracker";
 import { resolveChatHistorySessionKey } from "../../../src/chat-run-lifecycle";
@@ -243,7 +242,7 @@ export const useChatStore = defineStore("chat", () => {
    */
   const currentSessionAgentId = computed(() => {
     const match = /^agent:([^:]+):/.exec(sessionKey.value);
-    if (match) return canonicalAgentId(match[1]);
+    if (match) return match[1];
     return pendingSessionAgentId.value || "main";
   });
 
@@ -1176,9 +1175,9 @@ export const useChatStore = defineStore("chat", () => {
       /^agent:([^:]+):/.exec(targetKey)?.[1] ||
       sessionStore.sessions.find((session) => session.key === targetKey)?.agentId ||
       "main";
-    pendingSessionAgentId.value = canonicalAgentId(targetAgentId);
+    pendingSessionAgentId.value = targetAgentId;
     sessionKey.value = targetKey;
-    sessionStore.ensureSession(targetKey, canonicalAgentId(targetAgentId));
+    sessionStore.ensureSession(targetKey, targetAgentId);
 
     // Try to restore cached state (streaming session we switched away from)
     if (_restoreState(targetKey)) {
@@ -2288,7 +2287,7 @@ export const useChatStore = defineStore("chat", () => {
     if (remembered) keys.add(remembered);
     const belongsToAgent = (key: string) => {
       const owner = /^agent:([^:]+):/.exec(key)?.[1];
-      return keys.has(key) || (owner !== undefined && canonicalAgentId(owner) === agentId);
+      return keys.has(key) || owner === agentId;
     };
     if (currentSessionAgentId.value === agentId) {
       keys.add(sessionKey.value);

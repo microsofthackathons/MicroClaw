@@ -4,7 +4,6 @@ import { t, locale } from "../i18n";
 import {
   AGENT_CATALOG,
   DEFAULT_AGENT_IDS,
-  LEGACY_AGENT_ID_ALIASES,
   type AgentCatalogEntry,
 } from "../../../src/agent-catalog";
 
@@ -69,7 +68,6 @@ function normalizeRuntimeAgents(value: unknown): RuntimeAgent[] {
       return [];
     }
     const id = (candidate as { id: string }).id;
-    if (Object.hasOwn(LEGACY_AGENT_ID_ALIASES, id)) return [];
     const nameValue = (candidate as { name?: unknown }).name;
     const descriptionValue = (candidate as { description?: unknown }).description;
     return [

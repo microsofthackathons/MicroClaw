@@ -29,6 +29,7 @@
         :key="agent.id"
         :agent="agent"
         :adding="addingAgentIds.has(agent.id)"
+        :removing="removingAgentIds.has(agent.id)"
         @add="handleAdd"
         @remove="handleRemove"
       />
@@ -45,13 +46,16 @@
 import { computed, ref } from "vue";
 import { ElMessage, ElMessageBox } from "element-plus";
 import { useAgentStore } from "@/stores/agents";
+import { useChatStore } from "@/stores/chat";
 import { useAgentList } from "@/composables/useAgentList";
 import AgentCard from "@/components/agent/AgentCard.vue";
 import { t } from "@/i18n";
 
 const agentStore = useAgentStore();
+const chatStore = useChatStore();
 const { filteredAgents } = useAgentList(computed(() => agentStore.marketAgents));
 const addingAgentIds = ref(new Set<string>());
+const removingAgentIds = ref(new Set<string>());
 const activeTab = ref<"marketplace" | "custom">("marketplace");
 
 async function handleAdd(agentId: string) {
@@ -71,26 +75,35 @@ async function handleAdd(agentId: string) {
 
 async function handleRemove(agentId: string) {
   const agent = agentStore.agents.find((candidate) => candidate.id === agentId);
-  if (!agent) return;
+  if (!agent || removingAgentIds.value.has(agentId)) return;
+  removingAgentIds.value.add(agentId);
   try {
-    await ElMessageBox.confirm(
-      t("agentMarket.removeConfirm", { name: agent.name }),
-      t("agentMarket.removeTitle"),
-      {
-        confirmButtonText: t("agentMarket.remove"),
-        cancelButtonText: t("agentMarket.cancel"),
-        type: "warning",
-      },
-    );
-  } catch {
-    return;
-  }
+    try {
+      await ElMessageBox.confirm(
+        t("agentMarket.removeConfirm", { name: agent.name }),
+        t("agentMarket.removeTitle"),
+        {
+          confirmButtonText: t("agentMarket.remove"),
+          cancelButtonText: t("agentMarket.cancel"),
+          type: "warning",
+        },
+      );
+    } catch {
+      return;
+    }
 
-  try {
-    await agentStore.removeAgent(agentId);
-    ElMessage.success(t("agentMarket.removeSuccess", { name: agent.name }));
-  } catch {
-    ElMessage.error(t("agentMarket.removeFailed"));
+    try {
+      await agentStore.removeAgent(agentId);
+      chatStore.forgetDeletedAgent(agentId, agentStore.currentAgentId);
+      ElMessage.success(t("agentMarket.removeSuccess", { name: agent.name }));
+    } catch (error) {
+      const detail = error instanceof Error ? error.message : String(error ?? "");
+      ElMessage.error(
+        detail ? t("agentDelete.failed", { error: detail }) : t("agentMarket.removeFailed"),
+      );
+    }
+  } finally {
+    removingAgentIds.value.delete(agentId);
   }
 }
 </script>

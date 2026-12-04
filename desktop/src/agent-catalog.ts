@@ -328,17 +328,6 @@ export function getAgentOwnedSkillIds(agentId: string): readonly string[] {
   return AGENT_CATALOG.find((entry) => entry.id === agentId)?.ownedSkills ?? [];
 }
 
-export const LEGACY_AGENT_ID_ALIASES: Readonly<Record<string, string>> = {
-  leopard: "market-sentinel",
-  master: "dr-pulse",
-  painter: "office-artisan",
-  singer: "creative-muse",
-};
-
-export function canonicalAgentId(agentId: string): string {
-  return LEGACY_AGENT_ID_ALIASES[agentId] ?? agentId;
-}
-
 const ALL_SKILL_ID_SET: ReadonlySet<string> = new Set(ALL_SKILL_IDS);
 const AGENT_OWNED_SKILL_ID_SET: ReadonlySet<string> = new Set(AGENT_OWNED_SKILL_IDS);
 

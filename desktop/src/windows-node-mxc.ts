@@ -661,19 +661,6 @@ export function getWindowsNodeMxcIngressBackup(
   return structuredClone(backups[backupKey]);
 }
 
-export function migrateWindowsNodeMxcToolBackupAliases(
-  backups: AgentToolsBackup,
-  aliases: Readonly<Record<string, string>>,
-): AgentToolsBackup {
-  const migrated = structuredClone(backups);
-  for (const [legacyId, canonicalId] of Object.entries(aliases)) {
-    if (Object.hasOwn(migrated, legacyId) && !Object.hasOwn(migrated, canonicalId)) {
-      migrated[canonicalId] = structuredClone(migrated[legacyId]);
-    }
-  }
-  return migrated;
-}
-
 export function buildWindowsNodeMxcToolPolicy(nodeId: string): Record<string, unknown> {
   const normalizedNodeId = nodeId.trim();
   if (!normalizedNodeId) throw new Error("A stable Windows node ID is required");

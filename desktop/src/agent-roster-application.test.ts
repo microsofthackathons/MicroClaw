@@ -305,4 +305,24 @@ describe("agent config transactions", () => {
     expect(catalog).toContain("error instanceof AgentRosterRollbackError");
     expect(main).toContain("{ deferRemovals: alreadyRunning }");
   });
+
+  it("routes both sidebar deletion and catalog removal through native deletion and owned-skill cleanup", () => {
+    const main = fs.readFileSync(path.join(__dirname, "main.ts"), "utf8");
+    const removeFn = main.slice(
+      main.indexOf("async function removeCatalogAgent("),
+      main.indexOf("// Renderer URL"),
+    );
+    expect(removeFn).toContain("deleteGatewayAgentWithCleanup(");
+    expect(removeFn).toContain("onDeleted: disableDeletedAgentOwnedSkills");
+    expect(removeFn).not.toContain("removeConfiguredAgent(");
+
+    const ipcSection = main.slice(
+      main.indexOf("// --- Agents ---"),
+      main.indexOf("// --- Channels ---"),
+    );
+    expect(ipcSection).toContain("registerAgentDeletionIpc(ipcMain,");
+    expect(ipcSection).toContain("onDeleted: disableDeletedAgentOwnedSkills");
+    const removeHandler = ipcSection.slice(ipcSection.indexOf('ipcMain.handle("agents:remove"'));
+    expect(removeHandler).toContain("assertTrustedRendererIpc(");
+  });
 });

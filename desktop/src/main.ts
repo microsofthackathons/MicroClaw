@@ -198,7 +198,6 @@ import {
   getAgentPersona,
   listConfiguredAgents,
   MAIN_PLATFORM_IDENTITY_SECTION,
-  removeConfiguredAgent,
   resolveAgentPersonaWorkspace,
   seedAgentPersonaWorkspace,
   seedAgentPersonaWorkspaces,
@@ -208,12 +207,7 @@ import {
 } from "./agent-personas";
 import { writeGuardedConfig } from "./config-write-service";
 import { applySearchConfig } from "./search-config-application";
-import {
-  AGENT_CATALOG,
-  isAgentOwnedSkillId,
-  LEGACY_AGENT_ID_ALIASES,
-  sanitizeAgentSkillIds,
-} from "./agent-catalog";
+import { AGENT_CATALOG, isAgentOwnedSkillId, sanitizeAgentSkillIds } from "./agent-catalog";
 import {
   agentOwnedSkillInstallChanged,
   agentOwnedSkillMatchNames,
@@ -285,7 +279,6 @@ import {
   describeMxcExactBackendEligibility,
   getWindowsNodeMxcGatewayPolicyState,
   isWindowsNodeMxcIngressReleased,
-  migrateWindowsNodeMxcToolBackupAliases,
   normalizeWindowsNodeMxcGatewayApproval,
   normalizeWindowsNodeMxcFolderPolicy,
   planWindowsNodeMxcFolderUpsert,
@@ -333,7 +326,7 @@ import {
 import { registerTodoIpc } from "./todos/ipc";
 import { SystemApprovalService } from "./system-approvals/service";
 import { registerSystemApprovalIpc } from "./system-approvals/ipc";
-import { registerAgentDeletionIpc } from "./agent-deletion";
+import { deleteGatewayAgentWithCleanup, registerAgentDeletionIpc } from "./agent-deletion";
 import { TodoDispatcher } from "./todos/dispatcher";
 import {
   inspectWindowsNodeMxcHooksStatus,
@@ -5057,6 +5050,46 @@ async function addCatalogAgent(
   }
 }
 
+function beginAgentRosterChange(): () => void {
+  if (commandConsentUpdating) throw new Error("Command consent settings are being applied");
+  if (windowsNodeMxcSecurityTransitionInProgress)
+    throw new Error("Wait for the current security settings change to finish");
+  if (agentRosterChangeInProgress)
+    throw new Error("Another agent roster change is already in progress");
+  agentRosterChangeInProgress = true;
+  return () => {
+    agentRosterChangeInProgress = false;
+  };
+}
+
+async function disableDeletedAgentOwnedSkills(agentId: string): Promise<void> {
+  if (agentOwnedSkillMatchNames(agentId).length === 0) return;
+  const managedGateway = gatewaySpawnedByUs && gatewayProcess !== null;
+  if (!managedGateway) {
+    console.warn(
+      `[agents] Deleted ${agentId}; disabling unused owned skills deferred because Gateway is externally managed`,
+    );
+    return;
+  }
+  try {
+    const configPath = getConfigPath();
+    const originalConfigText = fs.readFileSync(configPath, "utf-8");
+    const config = readConfig();
+    if (!config) return;
+    const skillConfigChanged = disableUnreferencedAgentOwnedSkills(config, agentId);
+    if (!skillConfigChanged) return;
+    await applyGatewayAgentRoster(agentId, originalConfigText, config);
+    console.log(
+      `[agents] Disabled unreferenced owned skills for ${agentId}; unused skill cleanup deferred until cold startup`,
+    );
+  } catch (error) {
+    console.warn(
+      `[agents] Deleted ${agentId}, but hot-disabling unused owned skills failed; cleanup will run on next startup:`,
+      error,
+    );
+  }
+}
+
 async function removeCatalogAgent(
   agentId: string,
 ): Promise<{ agents: Array<{ id: string; name: string }> }> {
@@ -5065,28 +5098,49 @@ async function removeCatalogAgent(
     throw new Error(`Unknown removable agent "${agentId}"`);
   }
 
-  const stateDir = getOpenClawStateDir();
-  const configPath = getConfigPath();
-  const originalConfigText = fs.readFileSync(configPath, "utf-8");
-  const config = readConfig();
-  if (!config) throw new Error("OpenClaw configuration is unavailable");
+  await deleteGatewayAgentWithCleanup(
+    {
+      getGateway: () => gwClient,
+      beginChange: beginAgentRosterChange,
+      onDeleted: disableDeletedAgentOwnedSkills,
+    },
+    agentId,
+  );
 
-  assertAgentRosterHotReloadAvailable(config, gwClient);
-
-  ensureAgentPersonasConfig(config, stateDir);
-  const result = removeConfiguredAgent(config, agentId);
-  const skillConfigChanged = disableUnreferencedAgentOwnedSkills(config, agentId);
-  const managedGateway = gatewaySpawnedByUs && gatewayProcess !== null;
-  if (agentOwnedSkillMatchNames(agentId).length > 0 && !managedGateway) {
-    throw new Error(`Cannot remove agent "${agentId}" with an externally managed Gateway`);
+  if (gwClient?.connected && gwClient.methods.includes("agents.list")) {
+    try {
+      const runtime = await gwClient.listAgents();
+      if (Array.isArray(runtime?.agents)) {
+        const agents = runtime.agents.flatMap((candidate) => {
+          if (
+            typeof candidate !== "object" ||
+            candidate === null ||
+            typeof (candidate as { id?: unknown }).id !== "string"
+          ) {
+            return [];
+          }
+          const id = (candidate as { id: string }).id.trim().toLowerCase();
+          if (!id) return [];
+          const nameValue = (candidate as { name?: unknown }).name;
+          return [
+            {
+              id,
+              name: typeof nameValue === "string" && nameValue.trim() ? nameValue : id,
+            },
+          ];
+        });
+        return { agents };
+      }
+    } catch (error) {
+      console.warn(
+        `[agents] Removed ${agentId}, but live roster refresh failed; falling back to config:`,
+        error,
+      );
+    }
   }
 
-  if (!result.changed && !skillConfigChanged) return { agents: listConfiguredAgents(config) };
-  await applyGatewayAgentRoster(agentId, originalConfigText, config);
-  console.log(
-    `[agents] Removed ${agentId} via hot-reload; unused skill cleanup deferred until cold startup`,
-  );
-  return { agents: listConfiguredAgents(config) };
+  const config = readConfig();
+  return { agents: config ? listConfiguredAgents(config) : [] };
 }
 
 // ---------------------------------------------------------------------------
@@ -6275,13 +6329,6 @@ async function runGatewayStartup(
     settingsStore.set("windowsNodeMxcNodeId", nodeId);
   }
   if (isWindowsNodeMxcDesired() && preparedPersonas) {
-    settingsStore.set(
-      "windowsNodeMxcToolBackups",
-      migrateWindowsNodeMxcToolBackupAliases(
-        settingsStore.get("windowsNodeMxcToolBackups"),
-        LEGACY_AGENT_ID_ALIASES,
-      ),
-    );
     const policy = validateWindowsNodeMxcGatewayPolicy(
       preparedPersonas.config,
       settingsStore.get("windowsNodeMxcNodeId"),
@@ -8541,57 +8588,31 @@ function registerIpcHandlers(): void {
   registerAgentDeletionIpc(ipcMain, {
     assertTrusted: assertTrustedRendererIpc,
     getGateway: () => gwClient,
-    beginChange: () => {
-      if (commandConsentUpdating) throw new Error("Command consent settings are being applied");
-      if (windowsNodeMxcSecurityTransitionInProgress)
-        throw new Error("Wait for the current security settings change to finish");
-      if (agentRosterChangeInProgress)
-        throw new Error("Another agent roster change is already in progress");
-      agentRosterChangeInProgress = true;
-      return () => {
-        agentRosterChangeInProgress = false;
-      };
-    },
+    beginChange: beginAgentRosterChange,
+    onDeleted: disableDeletedAgentOwnedSkills,
   });
   ipcMain.handle("agents:list", async () => {
     if (!gwClient?.connected) throw new Error("Gateway not connected");
     return await gwClient.listAgents();
   });
   ipcMain.handle("agents:add", async (_event, agentId: string) => {
-    if (commandConsentUpdating) throw new Error("Command consent settings are being applied");
     if (typeof agentId !== "string" || !agentId.trim()) {
       throw new Error("Agent id is required");
     }
-    if (windowsNodeMxcSecurityTransitionInProgress)
-      throw new Error("Wait for the current security settings change to finish");
     if (!gwClient?.connected) throw new Error("Gateway not connected");
-    if (agentRosterChangeInProgress) {
-      throw new Error("Another agent roster change is already in progress");
-    }
-    agentRosterChangeInProgress = true;
+    const release = beginAgentRosterChange();
     try {
       return await addCatalogAgent(agentId);
     } finally {
-      agentRosterChangeInProgress = false;
+      release();
     }
   });
-  ipcMain.handle("agents:remove", async (_event, agentId: string) => {
-    if (commandConsentUpdating) throw new Error("Command consent settings are being applied");
+  ipcMain.handle("agents:remove", async (event, agentId: string) => {
+    assertTrustedRendererIpc(event);
     if (typeof agentId !== "string" || !agentId.trim()) {
       throw new Error("Agent id is required");
     }
-    if (windowsNodeMxcSecurityTransitionInProgress)
-      throw new Error("Wait for the current security settings change to finish");
-    if (!gwClient?.connected) throw new Error("Gateway not connected");
-    if (agentRosterChangeInProgress) {
-      throw new Error("Another agent roster change is already in progress");
-    }
-    agentRosterChangeInProgress = true;
-    try {
-      return await removeCatalogAgent(agentId);
-    } finally {
-      agentRosterChangeInProgress = false;
-    }
+    return await removeCatalogAgent(agentId);
   });
 
   // --- Channels ---

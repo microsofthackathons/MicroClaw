@@ -1480,7 +1480,7 @@ export default {
   "agentMarket.cancel": "Cancel",
   "agentMarket.removeTitle": "Remove agent",
   "agentMarket.removeConfirm":
-    "Remove {name} from MicroClaw? Existing conversations and workspace files will be kept.",
+    "Remove {name} from MicroClaw? This stops its running tasks and removes its scheduled jobs, bindings, and conversation records. Workspace files will be kept.",
   "agentMarket.removeSuccess": "{name} was removed.",
   "agentMarket.removeFailed": "Couldn't remove the agent from OpenClaw. Please try again.",
   "agentCatalog.pageTitle": "Agent Catalog",

@@ -9,7 +9,6 @@ import {
   getAgentOwnedSkillIds,
   isKnownSkillId,
   matchesSkill,
-  canonicalAgentId,
   resolveSkillFilterNames,
   sanitizeAgentSkillIds,
   SKILL_MATCH_NAMES,
@@ -156,7 +155,6 @@ describe("agent catalog skills binding", () => {
       workspaceDirName: "workspace-dr-pulse",
       personaProfile: "dr-pulse",
     });
-    expect(canonicalAgentId("master")).toBe("dr-pulse");
   });
 
   it("replaces Leopard with the dedicated Market Sentinel persona", () => {
@@ -168,7 +166,6 @@ describe("agent catalog skills binding", () => {
       workspaceDirName: "workspace-market-sentinel",
       personaProfile: "market-sentinel",
     });
-    expect(canonicalAgentId("leopard")).toBe("market-sentinel");
   });
 
   it("replaces Painter with the dedicated Office Artisan persona", () => {
@@ -180,7 +177,6 @@ describe("agent catalog skills binding", () => {
       workspaceDirName: "workspace-office-artisan",
       personaProfile: "office-artisan",
     });
-    expect(canonicalAgentId("painter")).toBe("office-artisan");
   });
 
   it("replaces Singer with the dedicated Creative Muse persona", () => {

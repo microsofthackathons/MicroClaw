@@ -2,7 +2,6 @@ import { defineStore } from "pinia";
 import { ref, computed } from "vue";
 import { t } from "../i18n";
 import { AGENT_WARMUP_SESSION_KEY } from "../../../src/constants";
-import { canonicalAgentId } from "../../../src/agent-catalog";
 import { isMainSessionKey } from "../../../src/main-session-key";
 
 export interface Session {
@@ -21,12 +20,7 @@ function loadFromStorage(): Session[] {
   try {
     const raw = localStorage.getItem(STORAGE_KEY);
     const stored = raw ? (JSON.parse(raw) as Session[]) : [];
-    return stored
-      .filter((session) => session.key !== AGENT_WARMUP_SESSION_KEY)
-      .map((session) => ({
-        ...session,
-        ...(session.agentId ? { agentId: canonicalAgentId(session.agentId) } : {}),
-      }));
+    return stored.filter((session) => session.key !== AGENT_WARMUP_SESSION_KEY);
   } catch {
     return [];
   }
@@ -48,7 +42,6 @@ export const useSessionStore = defineStore("sessions", () => {
   /** Ensure a session entry exists for the given key. */
   function ensureSession(key: string, agentId?: string) {
     if (key === AGENT_WARMUP_SESSION_KEY) return;
-    const canonicalId = agentId ? canonicalAgentId(agentId) : undefined;
     const existing = sessions.value.find((s) => s.key === key);
     if (!existing) {
       sessions.value.push({
@@ -57,11 +50,11 @@ export const useSessionStore = defineStore("sessions", () => {
         createdAt: Date.now(),
         updatedAt: Date.now(),
         preview: "",
-        agentId: canonicalId,
+        agentId,
       });
       saveToStorage(sessions.value);
-    } else if (canonicalId && !existing.agentId) {
-      existing.agentId = canonicalId;
+    } else if (agentId && !existing.agentId) {
+      existing.agentId = agentId;
       saveToStorage(sessions.value);
     }
     currentKey.value = key;
@@ -89,7 +82,7 @@ export const useSessionStore = defineStore("sessions", () => {
       );
 
     reusable.key = key;
-    if (agentId) reusable.agentId = canonicalAgentId(agentId);
+    if (agentId) reusable.agentId = agentId;
     sessions.value = sessions.value.filter(
       (session) => session === reusable || !emptySessions.includes(session),
     );
