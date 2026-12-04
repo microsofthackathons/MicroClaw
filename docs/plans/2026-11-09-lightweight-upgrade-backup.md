@@ -47,8 +47,9 @@ MicroClaw 安装器自身的受管文件替换/回滚事务保持原有机制；
 - `deployer/assets/upgrade-backup.mjs` 使用固定版本、SHA-256 审查过的官方备份实现中的配置捕获和 SQLite 快照函数。
   只在本次子进程加载时导出这些内部函数，不修改安装包源码文件，不改写快照算法。
 - 复用全局库/Agent 所有权验证、完整性检查、压缩快照、冷归档捕获、旧审计数据一致性捕获以及 lease/replay authority 清理。
-- 当前审查版本为 2026.10.5、2026.10.10。未知版本、源文件哈希变化、未分类插件、相对的自定义敏感文件路径、目录链接/重定向、未获得快照的 SQLite 文件直接阻止升级，提示处理，不绕过保护或自动全量归档。
-- 已知微信和 llama-cpp 的持久化位置在白名单内；其他插件需要声明 `backupResources`。实际资源声明不能越出其 state/agent 归属根。
+- 当前审查版本为 2026.10.5、2026.10.10、2026.11.13。未知版本、源文件哈希变化、非法 `backupResources` 声明、相对的自定义敏感文件路径、目录链接/重定向、未获得快照的 SQLite 文件直接阻止升级，提示处理，不绕过保护或自动全量归档。
+- 已知受管插件的持久化位置在白名单内，或通过 `openclaw.plugin.json` 声明 `backupResources`（支持 `include` / `exclude` / `regenerable`，路径不能越出 state/agent 归属根）。用户自行安装且未声明 `backupResources` 的第三方插件不再阻断核心升级：记录告警与清单 `unclassifiedPlugins` 并跳过其私有数据，磁盘原文件保持不动，由用户自行管理版本兼容与备份。
+- 跨版本迁移的临时 Gateway 验证（`validation-config.json`）会隔离非受管扩展和自定义 `plugins.load.paths`，避免旧版第三方插件影响 OpenClaw 核心升级验证，且不修改用户的 `openclaw.json`。
 - 新档案仍放在 `.microclaw/backups/openclaw-package/<transaction>/state.tar.gz`，但属于 MicroClaw 格式，不是官方全量档案，不能直接交给 `openclaw backup restore`。
 - 内含 `manifest.json` 和编号 payload。清单声明 `microclaw-lightweight-v1` 范围、原始路径、文件大小、逐文件 SHA-256、工作区/空目录、排除范围和恢复注意事项。
 - 归档完整读回并校验每个文件后才发布；随后记录整包 SHA-256。校验失败不替换核心，不覆盖已有恢复点。

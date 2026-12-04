@@ -113,13 +113,7 @@ test("reviewed browser and Parallel policies preserve settings without archiving
   assert.ok(plan.entries.some((entry) => entry.sourcePath === path.join(state, "openclaw.json")));
   assert.ok(!plan.entries.some((entry) => entry.sourcePath === profile));
   assert.equal(await fs.readFile(profile, "utf8"), "untouched browser data");
-  await write(
-    path.join(state, "openclaw.json"),
-    JSON.stringify({
-      plugins: { entries: { browser: { enabled: true }, unreviewed: { enabled: true } } },
-    }),
-  );
-  await assert.rejects(run, /unreviewed needs a declared backup policy/);
+  assert.deepEqual(plan.unclassifiedPlugins, []);
 });
 
 test("whitelist protects user files, external workspaces, credentials, cold sessions and desktop identity", async () => {
@@ -204,12 +198,48 @@ test("declared plugin data, external secrets, skill and hook directories are pro
     assert.ok(sources.has(filename), filename);
 });
 
-test("unknown enabled plugins block replacement instead of silently omitting data", async () => {
+test("unclassified user-managed plugins warn and skip private data without blocking upgrade", async () => {
+  const thirdPartyDir = path.join(state, "extensions/community-plugin");
+  const brokenDir = path.join(state, "extensions/broken-manifest-plugin");
+  const privateData = path.join(state, "community-plugin/cache.json");
+  const plan = await adapter.microclawPlan();
+  plan.resources.regenerableRoots.push(
+    {
+      kind: "plugin dependencies",
+      sourcePath: path.join(thirdPartyDir, "node_modules"),
+    },
+    {
+      kind: "plugin dependencies",
+      sourcePath: path.join(brokenDir, "node_modules"),
+    },
+  );
+  await write(
+    path.join(thirdPartyDir, "openclaw.plugin.json"),
+    JSON.stringify({ id: "community-plugin", configSchema: { type: "object" } }),
+  );
+  await write(path.join(brokenDir, "openclaw.plugin.json"), "{invalid json");
+  await write(privateData, "keep on disk");
   await write(
     path.join(state, "openclaw.json"),
-    JSON.stringify({ plugins: { entries: { unclassified: { enabled: true } } } }),
+    JSON.stringify({
+      plugins: {
+        entries: {
+          "community-plugin": { enabled: true },
+          "enabled-only-third-party": { enabled: true },
+        },
+      },
+    }),
   );
-  await assert.rejects(run, /declared backup policy/);
+  const result = await run();
+  const sources = new Set(result.entries.map((entry) => entry.sourcePath));
+  assert.deepEqual(result.unclassifiedPlugins, [
+    "broken-manifest-plugin",
+    "community-plugin",
+    "enabled-only-third-party",
+  ]);
+  assert.ok(result.recoveryNotes.some((note) => note.includes("community-plugin")));
+  assert.ok(!sources.has(privateData));
+  assert.equal(await fs.readFile(privateData, "utf8"), "keep on disk");
 });
 
 test("declared disabled plugin state and agent data remain protected without dependencies", async () => {
@@ -226,16 +256,20 @@ test("declared disabled plugin state and agent data remain protected without dep
       backupResources: [
         { disposition: "include", scope: "state", relativePath: "custom-data" },
         { disposition: "include", scope: "agent", relativePath: "plugin-data" },
+        { disposition: "regenerable", scope: "state", relativePath: "custom-cache" },
       ],
     }),
   );
   await write(path.join(state, "custom-data/account.json"));
+  await write(path.join(state, "custom-cache/temp.bin"));
   await write(path.join(state, "agents/main/agent/plugin-data/state.json"));
   await write(path.join(directory, "node_modules/library/index.js"));
   const result = await run();
   const sources = new Set(result.entries.map((entry) => entry.sourcePath));
+  assert.deepEqual(result.unclassifiedPlugins, []);
   assert.ok(sources.has(path.join(state, "custom-data/account.json")));
   assert.ok(sources.has(path.join(state, "agents/main/agent/plugin-data/state.json")));
+  assert.ok(!sources.has(path.join(state, "custom-cache/temp.bin")));
   assert.ok(!sources.has(path.join(directory, "node_modules/library/index.js")));
 });
 
