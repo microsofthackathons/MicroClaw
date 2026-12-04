@@ -104,6 +104,13 @@ _SEARCH_PLUGINS = {
     "brave": ("brave", "@openclaw/brave-plugin"),
     "tavily": ("tavily", "@openclaw/tavily-plugin"),
 }
+_VALIDATION_MANAGED_EXTENSION_IDS = frozenset(
+    {
+        "openclaw-weixin",
+        _LOCAL_MODEL_PLUGIN_ID,
+        *(plugin_id for plugin_id, _ in _SEARCH_PLUGINS.values()),
+    }
+)
 _TODO_PLUGIN_ID = "microclaw-todos"
 _TODO_PLUGIN_PACKAGE = "@microclaw/todos"
 _TODO_PLUGIN_ASSETS = ("package.json", "openclaw.plugin.json", "index.mjs", "store.mjs")
@@ -2456,6 +2463,110 @@ class WindowsSetup:
             raise ValueError("Unexpected native WeChat migration result")
         return outcome
 
+    @staticmethod
+    def _read_plugin_manifest_id(directory: Path) -> str | None:
+        manifest_path = directory / "openclaw.plugin.json"
+        try:
+            manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            return None
+        plugin_id = manifest.get("id") if isinstance(manifest, dict) else None
+        if isinstance(plugin_id, str) and plugin_id.strip():
+            return plugin_id.strip()
+        return None
+
+    @classmethod
+    def _prepare_migration_validation_config(
+        cls,
+        raw_config: dict,
+        state_dir: Path,
+        port: int,
+    ) -> dict:
+        config = json.loads(json.dumps(raw_config))
+        config["cron"] = {**config.get("cron", {}), "enabled": False}
+        config["hooks"] = {**config.get("hooks", {}), "enabled": False}
+        # 11.13 migrates heartbeat configuration into automations. Cron is already
+        # disabled above; reintroducing the retired key would reject startup.
+        config["channels"] = {}
+        config.setdefault("gateway", {}).update(port=port, bind="loopback", mode="local")
+
+        # Isolate user-installed third-party plugins during this temporary
+        # core-migration readiness check so outdated plugins cannot block upgrades.
+        deny_ids: set[str] = set()
+        strip_ids: set[str] = set()
+        extensions_dir = state_dir / "extensions"
+        if extensions_dir.is_dir():
+            for entry in sorted(extensions_dir.iterdir(), key=lambda p: p.name):
+                if entry.name in _VALIDATION_MANAGED_EXTENSION_IDS:
+                    continue
+                if not (entry.is_dir() or entry.is_symlink()):
+                    continue
+                manifest_id = cls._read_plugin_manifest_id(entry)
+                if manifest_id in _VALIDATION_MANAGED_EXTENSION_IDS:
+                    continue
+                if manifest_id:
+                    deny_ids.add(manifest_id)
+                    strip_ids.add(manifest_id)
+                else:
+                    deny_ids.add(entry.name)
+                strip_ids.add(entry.name)
+
+        plugins = config.get("plugins")
+        plugins_mutated = False
+        if isinstance(plugins, dict):
+            plugins = dict(plugins)
+            load_cfg = plugins.get("load")
+            if isinstance(load_cfg, dict) and isinstance(load_cfg.get("paths"), list):
+                bundled_root = (state_dir / "bundled-plugins").resolve()
+                kept_paths = []
+                for raw_path in load_cfg["paths"]:
+                    if not isinstance(raw_path, str):
+                        continue
+                    try:
+                        candidate = Path(raw_path).resolve()
+                        is_bundled = candidate != bundled_root and candidate.is_relative_to(
+                            bundled_root
+                        )
+                    except (OSError, ValueError):
+                        is_bundled = False
+                    if is_bundled:
+                        kept_paths.append(raw_path)
+                    else:
+                        plugins_mutated = True
+                        manifest_id = cls._read_plugin_manifest_id(Path(raw_path))
+                        if manifest_id and manifest_id not in _VALIDATION_MANAGED_EXTENSION_IDS:
+                            deny_ids.add(manifest_id)
+                            strip_ids.add(manifest_id)
+                if plugins_mutated:
+                    plugins["load"] = {**load_cfg, "paths": kept_paths}
+        else:
+            plugins = {}
+
+        if deny_ids or strip_ids:
+            plugins_mutated = True
+            existing_deny = plugins.get("deny") if isinstance(plugins.get("deny"), list) else []
+            deny_list = list(existing_deny)
+            for plugin_id in sorted(deny_ids):
+                if plugin_id not in deny_list:
+                    deny_list.append(plugin_id)
+            plugins["deny"] = deny_list
+            if isinstance(plugins.get("entries"), dict):
+                plugins["entries"] = {
+                    key: value for key, value in plugins["entries"].items() if key not in strip_ids
+                }
+            if isinstance(plugins.get("allow"), list):
+                plugins["allow"] = [item for item in plugins["allow"] if item not in strip_ids]
+            if isinstance(plugins.get("slots"), dict):
+                slots = dict(plugins["slots"])
+                for slot_key in ("memory", "contextEngine"):
+                    if slots.get(slot_key) in strip_ids:
+                        slots.pop(slot_key, None)
+                plugins["slots"] = slots
+
+        if plugins_mutated:
+            config["plugins"] = plugins
+        return config
+
     def _validate_bundled_migration(self, transaction, installed, environment):
         migration_env = {
             **environment,
@@ -2505,17 +2616,16 @@ class WindowsSetup:
                 "The target OpenClaw data migration did not complete; recovery is retained"
             )
         # Exercise the target runtime's normal startup migrations with scheduled
-        # jobs, channels, hooks and heartbeat disabled for this temporary check.
-        config = json.loads((transaction.state / "openclaw.json").read_text(encoding="utf-8"))
-        config["cron"] = {**config.get("cron", {}), "enabled": False}
-        config["hooks"] = {**config.get("hooks", {}), "enabled": False}
-        # 11.13 migrates heartbeat configuration into automations. Cron is already
-        # disabled above; reintroducing the retired key would reject startup.
-        config["channels"] = {}
+        # jobs, channels, hooks, heartbeat and unmanaged plugins isolated for
+        # this temporary check.
         with socket.socket() as listener:
             listener.bind(("127.0.0.1", 0))
             port = listener.getsockname()[1]
-        config.setdefault("gateway", {}).update(port=port, bind="loopback", mode="local")
+        config = self._prepare_migration_validation_config(
+            json.loads((transaction.state / "openclaw.json").read_text(encoding="utf-8")),
+            transaction.state,
+            port,
+        )
         temporary = transaction.backup_dir / "validation-config.json"
         temporary.write_text(json.dumps(config), encoding="utf-8")
         env = {

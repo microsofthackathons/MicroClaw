@@ -319,45 +319,68 @@ export async function createLightweightPlan(
     );
     const agentPluginResources = [];
     const declaredPluginIds = new Set();
+    const unclassifiedPlugins = new Set();
     for (const directory of declaredPlugins) {
-      const manifest = JSON.parse(
-        await fs.readFile(path.join(directory, "openclaw.plugin.json"), "utf8"),
-      );
-      declaredPluginIds.add(manifest.id);
-      if (!knownPlugins.has(manifest.id) && !Array.isArray(manifest.backupResources))
-        throw new Error(
-          `Plugin ${manifest.id} has no declared backup resources; classify its persistent data before upgrading.`,
+      let manifest;
+      try {
+        manifest = JSON.parse(
+          await fs.readFile(path.join(directory, "openclaw.plugin.json"), "utf8"),
         );
-      for (const resource of manifest.backupResources ?? []) {
-        const relative = resource.relativePath;
-        if (
-          typeof relative !== "string" ||
-          relative.includes("\\") ||
-          path.posix.isAbsolute(relative) ||
-          path.posix.normalize(relative) !== relative ||
-          relative === "." ||
-          relative === ".." ||
-          relative.startsWith("../") ||
-          !["include", "exclude"].includes(resource.disposition) ||
-          !["state", "agent"].includes(resource.scope)
-        )
-          throw new Error(`Plugin ${manifest.id} has an invalid backup resource declaration.`);
-        if (resource.disposition !== "include") continue;
-        if (resource.scope === "state")
-          roots.push({
-            sourcePath: path.join(stateDir, ...relative.split("/")),
-            kind: "plugin-data",
-          });
-        else agentPluginResources.push(relative);
+      } catch {
+        unclassifiedPlugins.add(path.basename(directory));
+        continue;
+      }
+      const pluginId =
+        typeof manifest?.id === "string" && manifest.id.trim()
+          ? manifest.id.trim()
+          : path.basename(directory);
+      if (manifest?.backupResources !== undefined) {
+        if (!Array.isArray(manifest.backupResources))
+          throw new Error(`Plugin ${pluginId} has an invalid backup resource declaration.`);
+        declaredPluginIds.add(pluginId);
+        for (const resource of manifest.backupResources) {
+          const relative = resource?.relativePath;
+          if (
+            typeof relative !== "string" ||
+            relative.includes("\\") ||
+            path.posix.isAbsolute(relative) ||
+            path.posix.normalize(relative) !== relative ||
+            relative === "." ||
+            relative === ".." ||
+            relative.startsWith("../") ||
+            !["include", "exclude", "regenerable"].includes(resource?.disposition) ||
+            !["state", "agent"].includes(resource?.scope)
+          )
+            throw new Error(`Plugin ${pluginId} has an invalid backup resource declaration.`);
+          if (resource.disposition !== "include") continue;
+          if (resource.scope === "state")
+            roots.push({
+              sourcePath: path.join(stateDir, ...relative.split("/")),
+              kind: "plugin-data",
+            });
+          else agentPluginResources.push(relative);
+        }
+      } else if (knownPlugins.has(pluginId)) {
+        declaredPluginIds.add(pluginId);
+      } else {
+        unclassifiedPlugins.add(pluginId);
       }
     }
     for (const value of configValues) {
       for (const [id, entry] of Object.entries(value.plugins?.entries ?? {})) {
         if (entry?.enabled === true && !knownPlugins.has(id) && !declaredPluginIds.has(id))
-          throw new Error(
-            `Plugin ${id} needs a declared backup policy before lightweight upgrade.`,
-          );
+          unclassifiedPlugins.add(id);
       }
+    }
+    const skippedUnclassifiedPlugins = [...unclassifiedPlugins].sort();
+    if (skippedUnclassifiedPlugins.length > 0) {
+      backupDiagnostic({
+        stage: "unclassified-plugins",
+        plugins: skippedUnclassifiedPlugins,
+      });
+      process.stderr.write(
+        `Warning: Skipping private data backup for user-managed plugins without declared backupResources (${skippedUnclassifiedPlugins.join(", ")}); their files on disk are left untouched.\n`,
+      );
     }
     process.stderr.write(
       "Creating verified OpenClaw SQLite snapshots (configuration, tasks, sessions and credentials).\n",
@@ -527,10 +550,16 @@ export async function createLightweightPlan(
       directories: [...directories].sort(),
       protectedRoots: [...new Set(roots.map((root) => path.resolve(root.sourcePath)))],
       skippedPaths: [...skipped],
+      unclassifiedPlugins: skippedUnclassifiedPlugins,
       excluded: [...EXCLUDED_STATE_PATHS, "runtime and plugin dependencies"],
       recoveryNotes: [
         "Lightweight upgrade recovery point, not an official full backup archive.",
         "Do not overwrite live databases or restore approvals/leases without owner validation.",
+        ...(skippedUnclassifiedPlugins.length > 0
+          ? [
+              `User-managed plugins without declared backupResources were left untouched on disk and excluded from this lightweight recovery point: ${skippedUnclassifiedPlugins.join(", ")}.`,
+            ]
+          : []),
       ],
     };
     await fs.writeFile(output, JSON.stringify(report), { flag: "wx", mode: 0o600 });

@@ -515,6 +515,67 @@ class BundledInstallerTests(unittest.TestCase):
         self.assertFalse(self.setup.install_desktop_client())
         self.assertTrue(self.setup.rollback_openclaw_upgrade())
 
+    def test_migration_validation_config_isolates_unmanaged_plugins_while_preserving_managed(self):
+        bundled_todo = self.state / "bundled-plugins" / f"microclaw-todos-{'a' * 64}"
+        bundled_todo.mkdir(parents=True, exist_ok=True)
+        custom_load_dir = self.root / "custom-loaded-plugin"
+        custom_load_dir.mkdir(parents=True, exist_ok=True)
+        (custom_load_dir / "openclaw.plugin.json").write_text(
+            json.dumps({"id": "custom-loaded"}), encoding="utf-8"
+        )
+
+        # Managed extensions should remain untouched; unmanaged extensions should be denied.
+        for dirname, manifest_id in (
+            ("openclaw-weixin", "openclaw-weixin"),
+            ("llama-cpp", "llama-cpp"),
+            ("parallel", "parallel"),
+            ("third-party-dir", "third-party-id"),
+            ("broken-manifest-ext", None),
+        ):
+            ext_dir = self.state / "extensions" / dirname
+            ext_dir.mkdir(parents=True, exist_ok=True)
+            if manifest_id:
+                (ext_dir / "openclaw.plugin.json").write_text(
+                    json.dumps({"id": manifest_id}), encoding="utf-8"
+                )
+            else:
+                (ext_dir / "openclaw.plugin.json").write_text("{corrupt", encoding="utf-8")
+
+        raw = {
+            "gateway": {"mode": "local"},
+            "channels": {"openclaw-weixin": {"enabled": True}},
+            "plugins": {
+                "allow": ["parallel", "third-party-id", "custom-loaded", "microclaw-todos"],
+                "deny": ["existing-deny"],
+                "slots": {"memory": "third-party-id", "contextEngine": "legacy"},
+                "load": {"paths": [str(bundled_todo), str(custom_load_dir)]},
+                "entries": {
+                    "parallel": {"enabled": True},
+                    "microclaw-todos": {"enabled": True},
+                    "third-party-id": {"enabled": True},
+                    "custom-loaded": {"enabled": True},
+                    "broken-manifest-ext": {"enabled": True},
+                },
+            },
+        }
+        snapshot = json.loads(json.dumps(raw))
+        prepared = WindowsSetup._prepare_migration_validation_config(raw, self.state, 19123)
+
+        self.assertEqual(raw, snapshot)
+        self.assertEqual(prepared["channels"], {})
+        self.assertEqual(prepared["cron"], {"enabled": False})
+        self.assertEqual(prepared["hooks"], {"enabled": False})
+        self.assertEqual(prepared["gateway"], {"mode": "local", "port": 19123, "bind": "loopback"})
+        plugins = prepared["plugins"]
+        self.assertEqual(plugins["load"]["paths"], [str(bundled_todo)])
+        self.assertEqual(
+            plugins["deny"],
+            ["existing-deny", "broken-manifest-ext", "custom-loaded", "third-party-id"],
+        )
+        self.assertEqual(plugins["allow"], ["parallel", "microclaw-todos"])
+        self.assertEqual(sorted(plugins["entries"]), ["microclaw-todos", "parallel"])
+        self.assertEqual(plugins["slots"], {"contextEngine": "legacy"})
+
 
 if __name__ == "__main__":
     unittest.main()
