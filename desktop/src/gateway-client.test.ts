@@ -793,6 +793,120 @@ describe("GatewayClient.sendChat", () => {
     await Promise.resolve();
     expect(request).not.toHaveBeenCalled();
   });
+
+  it("retries retryable startup-sidecars errors with the same idempotencyKey and re-checks beforeChatSend", async () => {
+    vi.useFakeTimers();
+    try {
+      const { client, request } = createClient();
+      const beforeChatSend = vi.fn().mockResolvedValue(undefined);
+      Object.assign(client, {
+        opts: { port: 18789, token: "", beforeChatSend },
+        _connected: true,
+        _connectionGeneration: 1,
+        closed: false,
+      });
+      const startupError = new GatewayRequestError(
+        "Agent main has not completed startup inspection and preparation.",
+        "UNAVAILABLE",
+        { reason: "startup-sidecars", method: "chat.send" },
+        250,
+        true,
+      );
+      const acknowledgment = { runId: "recovered-run", status: "started" };
+      request.mockRejectedValueOnce(startupError).mockResolvedValueOnce(acknowledgment);
+
+      const pending = client.sendChat("agent:main:main", "hello after crash");
+      await vi.advanceTimersByTimeAsync(250);
+      await expect(pending).resolves.toBe(acknowledgment);
+
+      expect(beforeChatSend).toHaveBeenCalledTimes(2);
+      expect(request).toHaveBeenCalledTimes(2);
+      const firstKey = (request.mock.calls[0][1] as { idempotencyKey: string }).idempotencyKey;
+      const secondKey = (request.mock.calls[1][1] as { idempotencyKey: string }).idempotencyKey;
+      expect(firstKey).toBeTruthy();
+      expect(secondKey).toBe(firstKey);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("stops retrying startup-sidecars when ingress locks, client stops, or budget expires", async () => {
+    vi.useFakeTimers();
+    try {
+      const startupError = new GatewayRequestError(
+        "Agent main has not completed startup inspection and preparation.",
+        "UNAVAILABLE",
+        { reason: "startup-sidecars", method: "chat.send" },
+        250,
+        true,
+      );
+
+      // 1. Re-checking beforeChatSend blocks retry if MXC locks mid-wait.
+      {
+        const { client, request } = createClient();
+        const beforeChatSend = vi
+          .fn()
+          .mockResolvedValueOnce(undefined)
+          .mockRejectedValueOnce(new Error("MXC ingress is locked"));
+        Object.assign(client, {
+          opts: { port: 18789, token: "", beforeChatSend },
+          _connected: true,
+          _connectionGeneration: 1,
+          closed: false,
+        });
+        request.mockRejectedValueOnce(startupError);
+        const pending = client.sendChat("agent:main:main", "blocked on retry");
+        const assertion = expect(pending).rejects.toThrow("MXC ingress is locked");
+        await vi.advanceTimersByTimeAsync(250);
+        await assertion;
+        expect(request).toHaveBeenCalledTimes(1);
+      }
+
+      // 2. Disconnect/stop cancels further retries.
+      {
+        const { client, request } = createClient();
+        Object.assign(client, {
+          _connected: true,
+          _connectionGeneration: 2,
+          closed: false,
+        });
+        request.mockRejectedValueOnce(startupError);
+        const pending = client.sendChat("agent:main:main", "disconnected mid-wait");
+        const assertion = expect(pending).rejects.toThrow("startup inspection");
+        await vi.advanceTimersByTimeAsync(100);
+        Object.assign(client, { _connected: false });
+        await vi.advanceTimersByTimeAsync(200);
+        await assertion;
+        expect(request).toHaveBeenCalledTimes(1);
+      }
+
+      // 3. Exhausting the 15s budget surfaces the original startup-sidecars error.
+      {
+        const { client, request } = createClient();
+        Object.assign(client, {
+          _connected: true,
+          _connectionGeneration: 3,
+          closed: false,
+        });
+        const slowStartupError = new GatewayRequestError(
+          "Agent main has not completed startup inspection and preparation.",
+          "UNAVAILABLE",
+          { reason: "startup-sidecars", method: "chat.send" },
+          2000,
+          true,
+        );
+        request.mockRejectedValue(slowStartupError);
+        const pending = client.sendChat("agent:main:main", "budget exceeded");
+        const assertion = expect(pending).rejects.toBe(slowStartupError);
+        await vi.advanceTimersByTimeAsync(16_000);
+        await assertion;
+        expect(request.mock.calls.length).toBeGreaterThanOrEqual(8);
+        expect(request.mock.calls.length).toBeLessThanOrEqual(10);
+      }
+    } finally {
+      vi.useRealTimers();
+    }
+  });
 });
 
 describe("GatewayClient.loadHistory", () => {

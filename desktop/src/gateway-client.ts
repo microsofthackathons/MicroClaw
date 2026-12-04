@@ -111,6 +111,7 @@ type SessionTitleWaiter = {
 
 const SESSION_TITLE_TIMEOUT_MS = 30_000;
 const SESSION_TITLE_TRANSCRIPT_MAX_CHARS = 12_000;
+const CHAT_SEND_STARTUP_RETRY_BUDGET_MS = 15_000;
 
 function extractMessageText(value: unknown): string {
   if (typeof value === "string") return value;
@@ -369,14 +370,17 @@ export class GatewayClient {
     });
   }
 
+  private canRetryChatSend(generation: number): boolean {
+    return !this.closed && this._connected !== false && this._connectionGeneration === generation;
+  }
+
   /** Send a chat message (server maintains history). */
   async sendChat(
     sessionKey: string,
     message: string,
     attachments?: ChatAttachment[],
   ): Promise<unknown> {
-    await this.opts?.beforeChatSend?.();
-    return await this.request("chat.send", {
+    const payload = {
       sessionKey,
       message,
       deliver: false,
@@ -391,7 +395,28 @@ export class GatewayClient {
             })),
           }
         : {}),
-    });
+    };
+    const generation = this._connectionGeneration;
+    const deadline = Date.now() + CHAT_SEND_STARTUP_RETRY_BUDGET_MS;
+    for (;;) {
+      await this.opts?.beforeChatSend?.();
+      try {
+        return await this.request("chat.send", payload);
+      } catch (error) {
+        const retryAfterMs = gatewayStartupRetryAfterMs(error);
+        const remainingMs = deadline - Date.now();
+        if (retryAfterMs === null || !this.canRetryChatSend(generation) || remainingMs <= 0) {
+          throw error;
+        }
+        await new Promise<void>((resolve) => {
+          const timer = setTimeout(resolve, Math.min(retryAfterMs, remainingMs));
+          timer.unref?.();
+        });
+        if (!this.canRetryChatSend(generation)) {
+          throw error;
+        }
+      }
+    }
   }
 
   /**

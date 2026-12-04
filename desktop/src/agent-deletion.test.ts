@@ -97,4 +97,58 @@ describe("desktop agent deletion", () => {
     expect(request).toHaveBeenCalledTimes(2);
     expect(release).toHaveBeenCalledTimes(2);
   });
+
+  it("also deletes synthesized legacy aliases present in agents.list to prevent resurrection", async () => {
+    gateway.methods = ["agents.delete", "agents.list"];
+    request
+      .mockResolvedValueOnce({ ok: true, agentId: "office-artisan", failed: [] })
+      .mockResolvedValueOnce({ agents: [{ id: "main" }, { id: "painter" }] })
+      .mockResolvedValueOnce({ ok: true, agentId: "painter", failed: [] });
+
+    await expect(handler(trusted, "office-artisan")).resolves.toEqual({
+      agentId: "office-artisan",
+    });
+
+    expect(request).toHaveBeenNthCalledWith(
+      1,
+      "agents.delete",
+      { agentId: "office-artisan", deleteFiles: false },
+      120_000,
+    );
+    expect(request).toHaveBeenNthCalledWith(2, "agents.list", undefined, 30_000);
+    expect(request).toHaveBeenNthCalledWith(
+      3,
+      "agents.delete",
+      { agentId: "painter", deleteFiles: false },
+      120_000,
+    );
+    expect(release).toHaveBeenCalledOnce();
+  });
+
+  it("skips legacy alias deletion when no alias remains or when canonical deletion fails", async () => {
+    gateway.methods = ["agents.delete", "agents.list"];
+    request
+      .mockResolvedValueOnce({ ok: true, agentId: "office-artisan", failed: [] })
+      .mockResolvedValueOnce({ agents: [{ id: "main" }] });
+
+    await expect(handler(trusted, "office-artisan")).resolves.toEqual({
+      agentId: "office-artisan",
+    });
+    expect(request).toHaveBeenCalledTimes(2);
+
+    request.mockReset().mockRejectedValueOnce(new Error("Agent owns inherited credentials"));
+    await expect(handler(trusted, "office-artisan")).rejects.toThrow("inherited credentials");
+    expect(request).toHaveBeenCalledOnce();
+  });
+
+  it("surfaces failure when companion legacy alias deletion is not confirmed", async () => {
+    gateway.methods = ["agents.delete", "agents.list"];
+    request
+      .mockResolvedValueOnce({ ok: true, agentId: "office-artisan", failed: [] })
+      .mockResolvedValueOnce({ agents: [{ id: "main" }, { id: "painter" }] })
+      .mockResolvedValueOnce({ ok: true, agentId: "painter", purgeFailed: true });
+
+    await expect(handler(trusted, "office-artisan")).rejects.toThrow("not confirmed complete");
+    expect(release).toHaveBeenCalledOnce();
+  });
 });
