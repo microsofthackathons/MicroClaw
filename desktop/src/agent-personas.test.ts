@@ -734,157 +734,7 @@ Keep this section.
     expect(migrated).toContain("Keep this section.");
   });
 
-  it("migrates an installed Growth Hacker to Intel Analyst without losing custom settings", () => {
-    const stateDir = createStateDir();
-    const customWorkspace = path.join(stateDir, "custom-research");
-    const config = {
-      agents: {
-        list: [
-          { id: "main", name: "Assistant", default: true },
-          {
-            id: "growth-hacker",
-            name: "Growth Hacker",
-            workspace: customWorkspace,
-            skills: ["custom-skill"],
-            model: "custom/research-model",
-          },
-        ],
-      },
-    };
-
-    expect(ensureAgentPersonasConfig(config, stateDir).changed).toBe(true);
-    expect(listConfiguredAgents(config)).toEqual([
-      { id: "main", name: "Assistant" },
-      { id: "intel-analyst", name: "Intel Analyst" },
-    ]);
-    expect(agentList(config).find((entry) => entry.id === "intel-analyst")).toMatchObject({
-      workspace: customWorkspace,
-      skills: ["custom-skill"],
-      model: "custom/research-model",
-    });
-    expect(agentList(config).some((entry) => entry.id === "growth-hacker")).toBe(false);
-
-    seedAgentPersonaWorkspaces(config, stateDir);
-    expect(fs.readFileSync(path.join(customWorkspace, "IDENTITY.md"), "utf-8")).toContain(
-      "Name: Intel Analyst",
-    );
-  });
-
-  it("migrates an installed Singer to Creative Muse without losing custom settings", () => {
-    const stateDir = createStateDir();
-    const customWorkspace = path.join(stateDir, "custom-content");
-    const config = {
-      agents: {
-        list: [
-          { id: "main", name: "Assistant", default: true },
-          {
-            id: "singer",
-            name: "Singer",
-            workspace: customWorkspace,
-            skills: ["custom-skill"],
-            model: "custom/content-model",
-          },
-        ],
-      },
-    };
-
-    expect(ensureAgentPersonasConfig(config, stateDir).changed).toBe(true);
-    expect(listConfiguredAgents(config)).toEqual([
-      { id: "main", name: "Assistant" },
-      { id: "creative-muse", name: "Creative Muse" },
-    ]);
-    expect(agentList(config).find((entry) => entry.id === "creative-muse")).toMatchObject({
-      workspace: customWorkspace,
-      skills: ["custom-skill"],
-      model: "custom/content-model",
-    });
-    expect(agentList(config).find((entry) => entry.id === "singer")).toMatchObject({
-      name: "Creative Muse",
-      workspace: customWorkspace,
-      skills: ["custom-skill"],
-    });
-    expect(ensureAgentPersonasConfig(config, stateDir).changed).toBe(false);
-
-    seedAgentPersonaWorkspaces(config, stateDir);
-    expect(fs.readFileSync(path.join(customWorkspace, "IDENTITY.md"), "utf-8")).toContain(
-      "Name: Creative Muse",
-    );
-  });
-
-  it("migrates an installed Master to Dr. Pulse without losing custom settings or ownership", () => {
-    const stateDir = createStateDir();
-    const customWorkspace = path.join(stateDir, "custom-system-doctor");
-    const config = {
-      agents: {
-        list: [
-          { id: "main", name: "Assistant" },
-          {
-            id: "master",
-            name: "My PC Doctor",
-            workspace: customWorkspace,
-            skills: ["custom-skill"],
-            model: "custom/diagnostic-model",
-            default: true,
-            confirmationMode: "always",
-          },
-        ],
-      },
-    };
-
-    expect(ensureAgentPersonasConfig(config, stateDir).changed).toBe(true);
-    expect(listConfiguredAgents(config)).toEqual([
-      { id: "main", name: "Assistant" },
-      { id: "dr-pulse", name: "My PC Doctor" },
-    ]);
-    expect(agentList(config).find((entry) => entry.id === "dr-pulse")).toMatchObject({
-      name: "My PC Doctor",
-      workspace: customWorkspace,
-      skills: ["custom-skill"],
-      model: "custom/diagnostic-model",
-      confirmationMode: "always",
-    });
-    expect(agentList(config).find((entry) => entry.id === "master")).toMatchObject({
-      name: "My PC Doctor",
-      workspace: customWorkspace,
-      skills: ["custom-skill"],
-      model: "custom/diagnostic-model",
-      confirmationMode: "always",
-    });
-    expect(agentList(config).find((entry) => entry.id === "master")).not.toHaveProperty("default");
-    expect(config.agents).toHaveProperty("defaults.systemAgent.agentId", "dr-pulse");
-    expect(ensureAgentPersonasConfig(config, stateDir).changed).toBe(false);
-
-    seedAgentPersonaWorkspaces(config, stateDir);
-    expect(fs.readFileSync(path.join(customWorkspace, "IDENTITY.md"), "utf-8")).toContain(
-      "Name: Dr. Pulse",
-    );
-    expect(fs.existsSync(path.join(stateDir, "workspace-dr-pulse"))).toBe(false);
-  });
-
-  it("moves an uncustomized Master to the fixed Dr. Pulse workspace", () => {
-    const stateDir = createStateDir();
-    const config = {
-      agents: {
-        list: [
-          { id: "main", name: "Assistant", default: true },
-          { id: "master", name: "Master" },
-        ],
-      },
-    };
-
-    ensureAgentPersonasConfig(config, stateDir);
-
-    expect(agentList(config).find((entry) => entry.id === "dr-pulse")).toMatchObject({
-      name: "Dr. Pulse",
-      workspace: path.join(stateDir, "workspace-dr-pulse"),
-    });
-    expect(agentList(config).find((entry) => entry.id === "master")).toMatchObject({
-      name: "Dr. Pulse",
-      workspace: path.join(stateDir, "workspace-dr-pulse"),
-    });
-  });
-
-  it("restores the hidden Master alias whenever Dr. Pulse is configured", () => {
+  it("does not synthesize shadow legacy aliases when only canonical agents are configured or added", () => {
     const stateDir = createStateDir();
     const workspace = path.join(stateDir, "workspace-dr-pulse");
     const config = {
@@ -901,221 +751,34 @@ Keep this section.
       { id: "main", name: "Assistant" },
       { id: "dr-pulse", name: "Dr. Pulse" },
     ]);
-    expect(agentList(config).find((entry) => entry.id === "master")).toMatchObject({
-      name: "Dr. Pulse",
-      workspace,
-    });
+    expect(agentList(config).map((entry) => entry.id)).toEqual(["main", "dr-pulse"]);
     expect(ensureAgentPersonasConfig(config, stateDir).changed).toBe(false);
-  });
 
-  it("materializes an implicit workspace onto a canonical agent and its synthesized alias idempotently", () => {
-    const stateDir = createStateDir();
-    const config = {
-      agents: {
-        ownership: "explicit",
-        defaults: { workspace: path.join(stateDir, "workspace") },
-        entries: {
-          main: { skills: [] },
-          "office-artisan": { skills: [] },
-        },
-      },
-    };
-
-    expect(ensureAgentPersonasConfig(config, stateDir).changed).toBe(true);
-    const expectedWorkspace = path.join(stateDir, "workspace", "office-artisan");
-    expect(agentList(config).find((entry) => entry.id === "office-artisan")).toMatchObject({
-      workspace: expectedWorkspace,
-    });
-    expect(agentList(config).find((entry) => entry.id === "painter")).toMatchObject({
-      workspace: expectedWorkspace,
-    });
-    expect(ensureAgentPersonasConfig(config, stateDir).changed).toBe(false);
-  });
-
-  it("copies the owner workspace to a synthesized alias when ownership migration runs", () => {
-    const stateDir = createStateDir();
-    const config = {
-      agents: {
-        entries: {
-          "office-artisan": { name: "Office Artisan" },
-        },
-      },
-    };
-
-    expect(ensureAgentPersonasConfig(config, stateDir).changed).toBe(true);
-    const expectedWorkspace = path.join(stateDir, "workspace");
-    expect(agentList(config).find((entry) => entry.id === "office-artisan")).toMatchObject({
-      workspace: expectedWorkspace,
-    });
-    expect(agentList(config).find((entry) => entry.id === "painter")).toMatchObject({
-      workspace: expectedWorkspace,
-    });
-    expect(ensureAgentPersonasConfig(config, stateDir).changed).toBe(false);
-  });
-
-  it("keeps canonical Dr. Pulse settings while filling missing legacy fields", () => {
-    const stateDir = createStateDir();
-    const legacyWorkspace = path.join(stateDir, "custom-master");
-    const drPulsePersona = getAgentPersona("dr-pulse");
-    if (!drPulsePersona) throw new Error("Dr. Pulse persona is not registered");
-    const config = {
-      agents: {
-        list: [
-          { id: "main", name: "Assistant" },
-          {
-            id: "dr-pulse",
-            name: "Dr. Pulse",
-            workspace: path.join(stateDir, "workspace-dr-pulse"),
-            skills: resolveSkillFilterNames(getAgentSkills("dr-pulse")),
-          },
-          {
-            id: "master",
-            name: "My System Specialist",
-            workspace: legacyWorkspace,
-            skills: ["custom-skill"],
-            model: "custom/system-model",
-            default: true,
-          },
-        ],
-      },
-    };
-
-    ensureAgentPersonasConfig(config, stateDir);
-
-    expect(agentList(config).filter((entry) => entry.id === "dr-pulse")).toHaveLength(1);
-    expect(agentList(config).find((entry) => entry.id === "dr-pulse")).toMatchObject({
-      name: "Dr. Pulse",
-      workspace: path.join(stateDir, "workspace-dr-pulse"),
-      skills: resolveSkillFilterNames(getAgentSkills("dr-pulse")),
-      model: "custom/system-model",
-    });
-    expect(agentList(config).find((entry) => entry.id === "master")).toMatchObject({
-      name: "Dr. Pulse",
-      workspace: path.join(stateDir, "workspace-dr-pulse"),
-      skills: resolveSkillFilterNames(getAgentSkills("dr-pulse")),
-      model: "custom/system-model",
-    });
-  });
-
-  it("keeps an existing customized Dr. Pulse identity when Master coexists", () => {
-    const stateDir = createStateDir();
-    const drPulseWorkspace = path.join(stateDir, "custom-dr-pulse");
-    const config = {
-      agents: {
-        list: [
-          { id: "main", name: "Assistant" },
-          {
-            id: "dr-pulse",
-            name: "Trusted System Doctor",
-            workspace: drPulseWorkspace,
-            skills: ["preferred-skill"],
-          },
-          {
-            id: "master",
-            name: "Legacy Master",
-            workspace: path.join(stateDir, "legacy-master"),
-            skills: ["legacy-skill"],
-            model: "custom/legacy-model",
-            default: true,
-          },
-        ],
-      },
-    };
-
-    ensureAgentPersonasConfig(config, stateDir);
-
-    expect(agentList(config).find((entry) => entry.id === "dr-pulse")).toMatchObject({
-      name: "Trusted System Doctor",
-      workspace: drPulseWorkspace,
-      skills: ["preferred-skill"],
-      model: "custom/legacy-model",
-    });
-    expect(agentList(config).find((entry) => entry.id === "master")).toMatchObject({
-      name: "Trusted System Doctor",
-      workspace: drPulseWorkspace,
-      skills: ["preferred-skill"],
-    });
-  });
-
-  it("migrates an installed Leopard to Market Sentinel without losing custom settings", () => {
-    const stateDir = createStateDir();
-    const customWorkspace = path.join(stateDir, "custom-market-monitor");
-    const config = {
-      agents: {
-        list: [
-          { id: "main", name: "Assistant" },
-          {
-            id: "leopard",
-            name: "My Market Monitor",
-            workspace: customWorkspace,
-            skills: ["custom-skill"],
-            model: "custom/market-model",
-            default: true,
-            dataProvider: "licensed-feed",
-          },
-        ],
-      },
-    };
-
-    expect(ensureAgentPersonasConfig(config, stateDir).changed).toBe(true);
-    expect(listConfiguredAgents(config)).toEqual([
-      { id: "main", name: "Assistant" },
-      { id: "market-sentinel", name: "My Market Monitor" },
+    const officeArtisan = getAgentPersona("office-artisan")!;
+    const creativeMuse = getAgentPersona("creative-muse")!;
+    const marketSentinel = getAgentPersona("market-sentinel")!;
+    ensureAgentPersonasConfig(config, stateDir, [
+      ...DEFAULT_AGENT_PERSONAS,
+      officeArtisan,
+      creativeMuse,
+      marketSentinel,
     ]);
-    expect(agentList(config).find((entry) => entry.id === "market-sentinel")).toMatchObject({
-      name: "My Market Monitor",
-      workspace: customWorkspace,
-      skills: ["custom-skill"],
-      model: "custom/market-model",
-      dataProvider: "licensed-feed",
-    });
-    expect(agentList(config).find((entry) => entry.id === "leopard")).toMatchObject({
-      name: "My Market Monitor",
-      workspace: customWorkspace,
-      skills: ["custom-skill"],
-      model: "custom/market-model",
-      dataProvider: "licensed-feed",
-    });
-    expect(agentList(config).find((entry) => entry.id === "leopard")).not.toHaveProperty("default");
+    expect(agentList(config).map((entry) => entry.id)).toEqual([
+      "main",
+      "dr-pulse",
+      "office-artisan",
+      "creative-muse",
+      "market-sentinel",
+    ]);
+    for (const shadowAlias of ["master", "painter", "singer", "leopard"]) {
+      expect(agentList(config).some((entry) => entry.id === shadowAlias)).toBe(false);
+    }
     expect(ensureAgentPersonasConfig(config, stateDir).changed).toBe(false);
-
-    seedAgentPersonaWorkspaces(config, stateDir);
-    expect(fs.readFileSync(path.join(customWorkspace, "IDENTITY.md"), "utf-8")).toContain(
-      "Name: Market Sentinel",
-    );
   });
 
-  it("keeps Leopard's implicit workspace when migrating to Market Sentinel", () => {
+  it("adds mandatory Market Sentinel boundaries to a populated workspace", () => {
     const stateDir = createStateDir();
-    const config = {
-      agents: {
-        list: [
-          { id: "main", name: "Assistant", default: true },
-          { id: "leopard", name: "Leopard" },
-        ],
-      },
-    };
-
-    ensureAgentPersonasConfig(config, stateDir);
-
-    expect(agentList(config).find((entry) => entry.id === "market-sentinel")).toMatchObject({
-      name: "Market Sentinel",
-      workspace: path.join(stateDir, "workspace-leopard"),
-    });
-    expect(agentList(config).find((entry) => entry.id === "leopard")).toMatchObject({
-      name: "Market Sentinel",
-      workspace: path.join(stateDir, "workspace-leopard"),
-    });
-    seedAgentPersonaWorkspaces(config, stateDir);
-    expect(
-      fs.readFileSync(path.join(stateDir, "workspace-leopard", "IDENTITY.md"), "utf-8"),
-    ).toContain("Name: Market Sentinel");
-    expect(fs.existsSync(path.join(stateDir, "workspace-market-sentinel"))).toBe(false);
-  });
-
-  it("adds mandatory Market Sentinel boundaries to a populated legacy workspace", () => {
-    const stateDir = createStateDir();
-    const customWorkspace = path.join(stateDir, "legacy-market-workspace");
+    const customWorkspace = path.join(stateDir, "custom-market-workspace");
     fs.mkdirSync(customWorkspace);
     const agentsPath = path.join(customWorkspace, "AGENTS.md");
     const soulPath = path.join(customWorkspace, "SOUL.md");
@@ -1129,7 +792,7 @@ Keep this section.
       agents: {
         list: [
           { id: "main", name: "Assistant", default: true },
-          { id: "leopard", name: "Leopard", workspace: customWorkspace },
+          { id: "market-sentinel", name: "Market Sentinel", workspace: customWorkspace },
         ],
       },
     };
@@ -1155,58 +818,32 @@ Keep this section.
     expect(seedAgentPersonaWorkspaces(config, stateDir, "## Shared safety rule")).toEqual([]);
   });
 
-  it("migrates an installed Painter to Office Artisan and preserves its implicit workspace", () => {
+  it("adds mandatory Office Artisan boundaries to a populated workspace", () => {
     const stateDir = createStateDir();
-    const legacyWorkspace = path.join(stateDir, "workspace-painter");
-    fs.mkdirSync(legacyWorkspace);
-    const agentsPath = path.join(legacyWorkspace, "AGENTS.md");
-    const soulPath = path.join(legacyWorkspace, "SOUL.md");
+    const customWorkspace = path.join(stateDir, "custom-office-workspace");
+    fs.mkdirSync(customWorkspace);
+    const agentsPath = path.join(customWorkspace, "AGENTS.md");
+    const soulPath = path.join(customWorkspace, "SOUL.md");
     fs.writeFileSync(agentsPath, "# Custom production guide\n\nKeep my template rules.\n", "utf-8");
     fs.writeFileSync(soulPath, "# Custom production persona\n\nKeep my review voice.\n", "utf-8");
     const config = {
       agents: {
         list: [
-          { id: "main", name: "Assistant" },
-          {
-            id: "painter",
-            name: "My Document Studio",
-            skills: ["custom-skill"],
-            model: "custom/office-model",
-            default: true,
-            templatePack: "corporate",
-          },
+          { id: "main", name: "Assistant", default: true },
+          { id: "office-artisan", name: "My Document Studio", workspace: customWorkspace },
         ],
       },
     };
 
-    expect(ensureAgentPersonasConfig(config, stateDir).changed).toBe(true);
-    expect(listConfiguredAgents(config)).toEqual([
-      { id: "main", name: "Assistant" },
-      { id: "office-artisan", name: "My Document Studio" },
-    ]);
-    expect(agentList(config).find((entry) => entry.id === "office-artisan")).toMatchObject({
-      name: "My Document Studio",
-      workspace: legacyWorkspace,
-      skills: ["custom-skill"],
-      model: "custom/office-model",
-      templatePack: "corporate",
-    });
-    expect(agentList(config).find((entry) => entry.id === "painter")).toMatchObject({
-      name: "My Document Studio",
-      workspace: legacyWorkspace,
-      skills: ["custom-skill"],
-      model: "custom/office-model",
-      templatePack: "corporate",
-    });
-    expect(agentList(config).find((entry) => entry.id === "painter")).not.toHaveProperty("default");
-
+    ensureAgentPersonasConfig(config, stateDir);
     expect(seedAgentPersonaWorkspaces(config, stateDir, "## Shared safety rule")).toEqual([
-      path.join(stateDir, "workspace-main", "IDENTITY.md"),
-      path.join(stateDir, "workspace-main", "SOUL.md"),
+      path.join(stateDir, "workspace", "IDENTITY.md"),
+      path.join(stateDir, "workspace", "SOUL.md"),
       agentsPath,
-      path.join(legacyWorkspace, "IDENTITY.md"),
+      path.join(customWorkspace, "IDENTITY.md"),
       soulPath,
     ]);
+
     const agents = fs.readFileSync(agentsPath, "utf-8");
     const soul = fs.readFileSync(soulPath, "utf-8");
     expect(agents).toContain("Keep my template rules.");
@@ -1215,76 +852,6 @@ Keep this section.
     expect(soul).toContain(OFFICE_ARTISAN_ARTIFACT_BOUNDARY_SECTION.split("\n")[0]);
     expect(soul).toContain("## Shared safety rule");
     expect(seedAgentPersonaWorkspaces(config, stateDir, "## Shared safety rule")).toEqual([]);
-    expect(fs.existsSync(path.join(stateDir, "workspace-office-artisan"))).toBe(false);
-  });
-
-  it("keeps Singer's implicit workspace when migrating to Creative Muse", () => {
-    const stateDir = createStateDir();
-    const config = {
-      agents: {
-        list: [
-          { id: "main", name: "Assistant", default: true },
-          { id: "singer", name: "Singer" },
-        ],
-      },
-    };
-
-    ensureAgentPersonasConfig(config, stateDir);
-
-    expect(agentList(config).find((entry) => entry.id === "creative-muse")).toMatchObject({
-      name: "Creative Muse",
-      workspace: path.join(stateDir, "workspace-singer"),
-    });
-    expect(agentList(config).find((entry) => entry.id === "singer")).toMatchObject({
-      workspace: path.join(stateDir, "workspace-singer"),
-    });
-    seedAgentPersonaWorkspaces(config, stateDir);
-    expect(
-      fs.readFileSync(path.join(stateDir, "workspace-singer", "IDENTITY.md"), "utf-8"),
-    ).toContain("Name: Creative Muse");
-    expect(fs.existsSync(path.join(stateDir, "workspace-creative-muse"))).toBe(false);
-  });
-
-  it("prefers customized Singer settings over default Creative Muse settings", () => {
-    const stateDir = createStateDir();
-    const legacyWorkspace = path.join(stateDir, "custom-singer");
-    const creativePersona = getAgentPersona("creative-muse");
-    if (!creativePersona) throw new Error("Creative Muse persona is not registered");
-    const config = {
-      agents: {
-        list: [
-          { id: "main", name: "Assistant", default: true },
-          {
-            id: "creative-muse",
-            name: "Creative Muse",
-            workspace: path.join(stateDir, "workspace-creative-muse"),
-            skills: resolveSkillFilterNames(getAgentSkills("creative-muse")),
-          },
-          {
-            id: "singer",
-            name: "My Content Partner",
-            workspace: legacyWorkspace,
-            skills: ["custom-skill"],
-            model: "custom/content-model",
-          },
-        ],
-      },
-    };
-
-    ensureAgentPersonasConfig(config, stateDir);
-
-    expect(agentList(config).filter((entry) => entry.id === "creative-muse")).toHaveLength(1);
-    expect(agentList(config).find((entry) => entry.id === "creative-muse")).toMatchObject({
-      name: "My Content Partner",
-      workspace: legacyWorkspace,
-      skills: ["custom-skill"],
-      model: "custom/content-model",
-    });
-    expect(agentList(config).find((entry) => entry.id === "singer")).toMatchObject({
-      name: "My Content Partner",
-      workspace: legacyWorkspace,
-      skills: ["custom-skill"],
-    });
   });
 
   it("does not seed a Popular Agent before it is installed", () => {
@@ -1403,59 +970,6 @@ _Fill this in during your first conversation. Make it yours._
     expect(config.agents).not.toHaveProperty("list");
     expect(fs.readFileSync(soulPath, "utf-8")).toBe("custom persona\n");
     expect(removeConfiguredAgent(config, "master-archive").changed).toBe(false);
-  });
-
-  it("removes Dr. Pulse and its Master compatibility alias together", () => {
-    const config = {
-      agents: {
-        list: [
-          { id: "main", name: "Assistant", default: true },
-          { id: "dr-pulse", name: "Dr. Pulse", workspace: "workspace-dr-pulse" },
-          { id: "master", name: "Dr. Pulse", workspace: "workspace-dr-pulse" },
-        ],
-      },
-    };
-
-    expect(removeConfiguredAgent(config, "dr-pulse").changed).toBe(true);
-    expect(agentList(config)).toEqual([{ id: "main", name: "Assistant" }]);
-  });
-
-  it("removes Market Sentinel and its Leopard compatibility alias together", () => {
-    const config = {
-      agents: {
-        list: [
-          { id: "main", name: "Assistant", default: true },
-          {
-            id: "market-sentinel",
-            name: "Market Sentinel",
-            workspace: "workspace-market-sentinel",
-          },
-          { id: "leopard", name: "Market Sentinel", workspace: "workspace-market-sentinel" },
-        ],
-      },
-    };
-
-    expect(removeConfiguredAgent(config, "market-sentinel").changed).toBe(true);
-    expect(agentList(config)).toEqual([{ id: "main", name: "Assistant" }]);
-  });
-
-  it("removes Office Artisan and its Painter compatibility alias together", () => {
-    const config = {
-      agents: {
-        list: [
-          { id: "main", name: "Assistant", default: true },
-          {
-            id: "office-artisan",
-            name: "Office Artisan",
-            workspace: "workspace-painter",
-          },
-          { id: "painter", name: "Office Artisan", workspace: "workspace-painter" },
-        ],
-      },
-    };
-
-    expect(removeConfiguredAgent(config, "office-artisan").changed).toBe(true);
-    expect(agentList(config)).toEqual([{ id: "main", name: "Assistant" }]);
   });
 
   it("does not allow the built-in default agent to be removed", () => {

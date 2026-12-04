@@ -41,33 +41,6 @@ describe("agent store", () => {
     expect(store.agents.map((agent) => agent.id)).toEqual(["main", "custom"]);
   });
 
-  it("hides legacy compatibility aliases from the sidebar", async () => {
-    const store = useAgentStore();
-    agentsList.mockResolvedValueOnce({
-      agents: [
-        { id: "main", name: "Assistant" },
-        { id: "office-artisan", name: "Office Artisan" },
-        { id: "painter", name: "Office Artisan" },
-        { id: "dr-pulse", name: "Dr. Pulse" },
-        { id: "master", name: "Dr. Pulse" },
-        { id: "market-sentinel", name: "Market Sentinel" },
-        { id: "leopard", name: "Market Sentinel" },
-        { id: "creative-muse", name: "Creative Muse" },
-        { id: "singer", name: "Creative Muse" },
-      ],
-    });
-
-    await store.fetchAgents();
-
-    expect(store.agents.map((agent) => agent.id)).toEqual([
-      "main",
-      "office-artisan",
-      "dr-pulse",
-      "market-sentinel",
-      "creative-muse",
-    ]);
-  });
-
   it("adds Master Archive to OpenClaw before showing it in the sidebar", async () => {
     const store = useAgentStore();
     const marketAgent = store.marketAgents.find((entry) => entry.id === "master-archive");

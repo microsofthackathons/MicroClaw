@@ -16,9 +16,12 @@
       <button
         v-if="agent.isAdded"
         class="agent-card-action agent-card-action-danger"
+        :disabled="removing"
+        :aria-busy="removing"
         @click="$emit('remove', agent.id)"
       >
-        <IconClose :size="14" />
+        <span v-if="removing" class="agent-card-spinner" aria-hidden="true"></span>
+        <IconClose v-else :size="14" />
         {{ t("agentMarket.remove") }}
       </button>
       <button
@@ -46,6 +49,7 @@ import IconClose from "@/components/icons/IconClose.vue";
 defineProps<{
   agent: Agent;
   adding?: boolean;
+  removing?: boolean;
 }>();
 
 defineEmits<{

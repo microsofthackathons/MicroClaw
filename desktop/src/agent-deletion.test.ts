@@ -1,10 +1,11 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { registerAgentDeletionIpc } from "./agent-deletion";
+import { deleteGatewayAgentWithCleanup, registerAgentDeletionIpc } from "./agent-deletion";
 
 describe("desktop agent deletion", () => {
   const request = vi.fn();
   const release = vi.fn();
   const beginChange = vi.fn();
+  const onDeleted = vi.fn();
   const trusted = { mainFrame: true };
   const gateway = { connected: true, methods: ["agents.delete"], request };
   let handler: (event: unknown, input: unknown) => Promise<unknown>;
@@ -13,6 +14,7 @@ describe("desktop agent deletion", () => {
     request.mockReset().mockResolvedValue({ ok: true, agentId: "bookkeeper", failed: [] });
     release.mockReset();
     beginChange.mockReset().mockReturnValue(release);
+    onDeleted.mockReset().mockResolvedValue(undefined);
     gateway.connected = true;
     gateway.methods = ["agents.delete"];
     registerAgentDeletionIpc(
@@ -28,6 +30,7 @@ describe("desktop agent deletion", () => {
         },
         getGateway: () => gateway,
         beginChange,
+        onDeleted,
       },
     );
   });
@@ -87,6 +90,7 @@ describe("desktop agent deletion", () => {
     await expect(handler(trusted, "bookkeeper")).rejects.toThrow("not confirmed complete");
     expect(release).toHaveBeenCalledOnce();
     expect(request).toHaveBeenCalledOnce();
+    expect(onDeleted).not.toHaveBeenCalled();
   });
 
   it("preserves native safety errors and never retries a lost reply", async () => {
@@ -96,59 +100,33 @@ describe("desktop agent deletion", () => {
     await expect(handler(trusted, "bookkeeper")).rejects.toThrow("timed out");
     expect(request).toHaveBeenCalledTimes(2);
     expect(release).toHaveBeenCalledTimes(2);
+    expect(onDeleted).not.toHaveBeenCalled();
   });
 
-  it("also deletes synthesized legacy aliases present in agents.list to prevent resurrection", async () => {
-    gateway.methods = ["agents.delete", "agents.list"];
-    request
-      .mockResolvedValueOnce({ ok: true, agentId: "office-artisan", failed: [] })
-      .mockResolvedValueOnce({ agents: [{ id: "main" }, { id: "painter" }] })
-      .mockResolvedValueOnce({ ok: true, agentId: "painter", failed: [] });
-
-    await expect(handler(trusted, "office-artisan")).resolves.toEqual({
-      agentId: "office-artisan",
+  it("runs onDeleted post-cleanup hook only after native deletion succeeds", async () => {
+    const order: string[] = [];
+    request.mockImplementationOnce(async () => {
+      order.push("delete-canonical");
+      return { ok: true, agentId: "creative-muse", failed: [] };
+    });
+    onDeleted.mockImplementationOnce(async (agentId: string) => {
+      order.push(`onDeleted:${agentId}`);
+    });
+    release.mockImplementationOnce(() => {
+      order.push("release");
     });
 
-    expect(request).toHaveBeenNthCalledWith(
-      1,
-      "agents.delete",
-      { agentId: "office-artisan", deleteFiles: false },
-      120_000,
-    );
-    expect(request).toHaveBeenNthCalledWith(2, "agents.list", undefined, 30_000);
-    expect(request).toHaveBeenNthCalledWith(
-      3,
-      "agents.delete",
-      { agentId: "painter", deleteFiles: false },
-      120_000,
-    );
-    expect(release).toHaveBeenCalledOnce();
-  });
+    await expect(
+      deleteGatewayAgentWithCleanup(
+        {
+          getGateway: () => gateway,
+          beginChange,
+          onDeleted,
+        },
+        "creative-muse",
+      ),
+    ).resolves.toEqual({ agentId: "creative-muse" });
 
-  it("skips legacy alias deletion when no alias remains or when canonical deletion fails", async () => {
-    gateway.methods = ["agents.delete", "agents.list"];
-    request
-      .mockResolvedValueOnce({ ok: true, agentId: "office-artisan", failed: [] })
-      .mockResolvedValueOnce({ agents: [{ id: "main" }] });
-
-    await expect(handler(trusted, "office-artisan")).resolves.toEqual({
-      agentId: "office-artisan",
-    });
-    expect(request).toHaveBeenCalledTimes(2);
-
-    request.mockReset().mockRejectedValueOnce(new Error("Agent owns inherited credentials"));
-    await expect(handler(trusted, "office-artisan")).rejects.toThrow("inherited credentials");
-    expect(request).toHaveBeenCalledOnce();
-  });
-
-  it("surfaces failure when companion legacy alias deletion is not confirmed", async () => {
-    gateway.methods = ["agents.delete", "agents.list"];
-    request
-      .mockResolvedValueOnce({ ok: true, agentId: "office-artisan", failed: [] })
-      .mockResolvedValueOnce({ agents: [{ id: "main" }, { id: "painter" }] })
-      .mockResolvedValueOnce({ ok: true, agentId: "painter", purgeFailed: true });
-
-    await expect(handler(trusted, "office-artisan")).rejects.toThrow("not confirmed complete");
-    expect(release).toHaveBeenCalledOnce();
+    expect(order).toEqual(["delete-canonical", "onDeleted:creative-muse", "release"]);
   });
 });
