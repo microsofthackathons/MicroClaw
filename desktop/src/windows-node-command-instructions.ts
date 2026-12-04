@@ -241,9 +241,18 @@ A declaration requests access; it does not grant it. Missing MXC folder grants
 and command approval are presented together in one prompt.
 `;
 
-const WINDOWS_NODE_ACCESS_SECTION = PREVIOUS_WINDOWS_NODE_ACCESS_SECTION.replace(
-  'dir "C:\\Users\\alice\\Desktop"',
-  'type "C:\\Users\\alice\\Desktop\\notes.txt"',
+const PREVIOUS_TYPE_EXAMPLE_WINDOWS_NODE_ACCESS_SECTION =
+  PREVIOUS_WINDOWS_NODE_ACCESS_SECTION.replace(
+    'dir "C:\\Users\\alice\\Desktop"',
+    'type "C:\\Users\\alice\\Desktop\\notes.txt"',
+  );
+
+const WINDOWS_NODE_ACCESS_SECTION = PREVIOUS_TYPE_EXAMPLE_WINDOWS_NODE_ACCESS_SECTION.replace(
+  "MXC can switch live. In Off mode, do not add declarations or request MXC\n" +
+    "folder grants; host execution remains subject to command-consent settings.",
+  "MXC sandboxing is currently On (this section is present only while MXC is\n" +
+    "active). Include the declaration on the first exec command that accesses an\n" +
+    "unapproved directory outside the workspace instead of probing without one.",
 );
 
 const LEGACY_WINDOWS_NODE_ACCESS_SECTION = PREVIOUS_WINDOWS_NODE_ACCESS_SECTION.replace(
@@ -365,6 +374,7 @@ export function updateWindowsNodeInstructions(
   for (const previous of [
     LEGACY_WINDOWS_NODE_ACCESS_SECTION,
     PREVIOUS_WINDOWS_NODE_ACCESS_SECTION,
+    PREVIOUS_TYPE_EXAMPLE_WINDOWS_NODE_ACCESS_SECTION,
   ]) {
     updated = replaceGeneratedSection(updated, previous, WINDOWS_NODE_ACCESS_SECTION);
   }

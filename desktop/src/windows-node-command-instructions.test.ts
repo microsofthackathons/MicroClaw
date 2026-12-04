@@ -172,20 +172,41 @@ and command approval are presented together in one prompt.
     expect(updated).toContain("## Notes\nKeep these.");
   });
 
-  it("upgrades generated access guidance to distinguish Off mode without changing user notes", () => {
+  it("upgrades generated access guidance to state that MXC is currently On without changing user notes", () => {
     const previous = WINDOWS_NODE_ACCESS_INSTRUCTIONS.replace(
-      "MXC can switch live. In Off mode, do not add declarations or request MXC\n" +
-        "folder grants; host execution remains subject to command-consent settings.\n\n",
+      "MXC sandboxing is currently On (this section is present only while MXC is\n" +
+        "active). Include the declaration on the first exec command that accesses an\n" +
+        "unapproved directory outside the workspace instead of probing without one.\n\n",
       "",
     ).replace('type "C:\\Users\\alice\\Desktop\\notes.txt"', 'dir "C:\\Users\\alice\\Desktop"');
     const updated = updateWindowsNodeInstructions(
       `# Agent\n\n${previous}\n## Notes\nKeep these.\n`,
       legacy,
     );
-    expect(updated).toContain("In Off mode, do not add declarations");
-    expect(updated).toContain("host execution remains subject to command-consent settings");
+    expect(updated).toContain("MXC sandboxing is currently On");
+    expect(updated).toContain("Include the declaration on the first exec command");
+    expect(updated).not.toContain("In Off mode, do not add declarations");
     expect(updated).toContain("## Notes\nKeep these.");
     expect(updateWindowsNodeInstructions(updated, legacy)).toBe(updated);
+
+    const previousTypeExample = previousGeneratedAccess.replace(
+      'dir "C:\\Users\\alice\\Desktop"',
+      'type "C:\\Users\\alice\\Desktop\\notes.txt"',
+    );
+    const upgraded = updateWindowsNodeInstructions(
+      `# Agent\n\n${previousTypeExample}\n## Notes\nKeep these.\n`,
+      legacy,
+    );
+    expect(upgraded).toContain("MXC sandboxing is currently On");
+    expect(upgraded).not.toContain("In Off mode, do not add declarations");
+    expect(upgraded).toContain("## Notes\nKeep these.");
+    const off = updateWindowsNodeInstructions(
+      `# Agent\n\n${previousTypeExample}\n## Notes\nKeep these.\n`,
+      legacy,
+      false,
+    );
+    expect(off).not.toMatch(/\bMXC\b|\[declare-access\]/);
+    expect(off).toContain("## Notes\nKeep these.");
   });
 
   it.each([
