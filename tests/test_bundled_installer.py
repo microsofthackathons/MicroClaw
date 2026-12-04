@@ -113,11 +113,20 @@ class BundledInstallerTests(unittest.TestCase):
         if self.setup._bundled_upgrade:
             self.setup._bundled_upgrade.close()
 
-    def run_helper(self, command, **_kwargs):
+    def run_helper(self, command, **kwargs):
         if "--prepare-installer-runtime" in command:
+            env = kwargs.get("env") or {}
+            # Mirror desktop getOpenClawStateDir(): fall back to %APPDATA%\openclaw
+            # on fresh installs when OPENCLAW_STATE_DIR is not passed.
+            if env.get("OPENCLAW_STATE_DIR"):
+                state_dir = Path(env["OPENCLAW_STATE_DIR"])
+            elif (self.state / "openclaw.json").exists():
+                state_dir = self.state
+            else:
+                state_dir = self.appdata / "openclaw"
             shutil.copytree(
                 self.desktop / "resources/openclaw-weixin",
-                self.state / "extensions/openclaw-weixin",
+                state_dir / "extensions/openclaw-weixin",
                 dirs_exist_ok=True,
             )
             package = self.runtime / "node_modules/openclaw"
@@ -140,7 +149,7 @@ class BundledInstallerTests(unittest.TestCase):
             ]
             if "--prepare-installer-bundled-plugins" in command:
                 todo_root, todo_fp = _stage_todo_plugin(
-                    self.desktop / "resources/microclaw-todos", self.state
+                    self.desktop / "resources/microclaw-todos", state_dir
                 )
                 lines.append(
                     "MICROCLAW_INSTALLER_BUNDLED_PLUGINS "
@@ -167,7 +176,18 @@ class BundledInstallerTests(unittest.TestCase):
     def test_new_install_uses_bundled_runtime_without_npm_core_or_gateway_launch(self):
         self.assertTrue(self.setup.prepare_openclaw_update())
         self.assertTrue(self.setup.prepare_openclaw_upgrade())
-        self.assertTrue(self.setup.install_desktop_client())
+        with patch.dict(os.environ, {"OPENCLAW_STATE_DIR": str(self.root / "ambient-state")}):
+            self.assertTrue(self.setup.install_desktop_client())
+        helper_call = next(
+            call
+            for call in self.setup._run.call_args_list
+            if "--prepare-installer-runtime" in call.args[0]
+        )
+        self.assertEqual(helper_call.kwargs["env"]["OPENCLAW_STATE_DIR"], str(self.state))
+        self.assertTrue(
+            (self.state / "extensions/openclaw-weixin/microclaw-runtime.json").is_file()
+        )
+        self.assertFalse((self.appdata / "openclaw").exists())
         self.state.mkdir(parents=True, exist_ok=True)
         (self.state / "openclaw.json").write_text('{"gateway":{"mode":"local"}}')
         with patch.object(self.setup, "_validate_bundled_migration") as migrate:

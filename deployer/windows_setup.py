@@ -4603,6 +4603,14 @@ class WindowsSetup:
                 with timing.phase("environment-preparation"):
                     environment = self._get_env()
                     environment.pop("ELECTRON_RUN_AS_NODE", None)
+                    # Pin OPENCLAW_STATE_DIR so fresh installs (before ~/.openclaw/openclaw.json
+                    # exists) do not fall back to %APPDATA%\openclaw in getOpenClawStateDir().
+                    target_state_dir = (
+                        self._bundled_upgrade.state
+                        if self._bundled_upgrade is not None
+                        else Path.home() / ".openclaw"
+                    )
+                    environment["OPENCLAW_STATE_DIR"] = str(target_state_dir)
                     # Match the extractor's eight file consumers before the helper
                     # initializes libuv, while preserving an explicit user setting.
                     environment.setdefault("UV_THREADPOOL_SIZE", "8")
@@ -4660,6 +4668,10 @@ class WindowsSetup:
                             or weixin_receipts[0].get("packageVersion") != metadata["version"]
                             or weixin_receipts[0].get("treeSha256")
                             != expected_weixin.get("treeSha256")
+                            or not self._weixin_payload_matches(
+                                bundled_weixin,
+                                self._bundled_upgrade.state / "extensions" / "openclaw-weixin",
+                            )
                         ):
                             raise ValueError(
                                 "The desktop did not confirm the native-state WeChat bundle"

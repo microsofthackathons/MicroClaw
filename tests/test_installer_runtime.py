@@ -103,7 +103,13 @@ class InstallerRuntimeTests(unittest.TestCase):
         return state, plugin
 
     def test_preparation_has_its_own_budget_and_binds_the_desktop_runtime(self):
-        with unittest.mock.patch.dict(os.environ, {"ELECTRON_RUN_AS_NODE": "1"}):
+        with unittest.mock.patch.dict(
+            os.environ,
+            {
+                "ELECTRON_RUN_AS_NODE": "1",
+                "OPENCLAW_STATE_DIR": str(self.root / "ambient-state"),
+            },
+        ):
             self.assertTrue(self.setup._prepare_desktop_runtime())
 
         call = self.setup._run.call_args
@@ -111,6 +117,7 @@ class InstallerRuntimeTests(unittest.TestCase):
         self.assertEqual(call.kwargs["timeout"], 600)
         self.assertIsNotNone(call.kwargs["timing"])
         self.assertNotIn("ELECTRON_RUN_AS_NODE", call.kwargs["env"])
+        self.assertEqual(call.kwargs["env"]["OPENCLAW_STATE_DIR"], str(self.home / ".openclaw"))
         self.assertEqual(self.setup._desktop_runtime_root, self.runtime)
         self.assertEqual(self.setup._find_openclaw_cmd(), [str(self.node), str(self.entry)])
         self.assertEqual(self.setup._get_env()["PATH"].split(os.pathsep)[0], str(self.node.parent))
