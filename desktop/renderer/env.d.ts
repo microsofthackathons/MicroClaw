@@ -167,6 +167,13 @@ interface IntegrityResult {
   changes: IntegrityChange[];
 }
 
+interface AppBuildInfo {
+  version: string;
+  commit: string | null;
+  dirty: boolean;
+  buildDate: string | null;
+}
+
 type UpdateCheckResult =
   | {
       status: "managed-by-store";
@@ -239,6 +246,9 @@ interface OpenClawAPI {
   };
   commandConsent: {
     setMode(mode: "ask-when-needed" | "allow-always"): Promise<"ask-when-needed" | "allow-always">;
+  };
+  app: {
+    getInfo(): Promise<AppBuildInfo>;
   };
   updates: {
     check(): Promise<UpdateCheckResult>;

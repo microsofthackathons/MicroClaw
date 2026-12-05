@@ -82,7 +82,10 @@ contextBridge.exposeInMainWorld("openclaw", {
       ipcRenderer.invoke("command-consent:set-mode", mode),
   },
 
-  // --- Updates ---
+  // --- App Info & Updates ---
+  app: {
+    getInfo: () => ipcRenderer.invoke("app:get-info"),
+  },
   updates: {
     check: () => ipcRenderer.invoke("updates:check"),
   },

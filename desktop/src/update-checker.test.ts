@@ -118,4 +118,29 @@ describe("checkForUpdates", () => {
     }
     expect(result.message).toContain("version");
   });
+
+  it("accepts manifests generated without openclawVersion", async () => {
+    const result = await checkForUpdates({
+      currentVersion: "1.0.2",
+      manifestUrl: "https://microclaw.microsoft.com/releases/latest.json",
+      fetchJson: async () => ({
+        version: "1.0.3",
+        downloadUrl: "https://github.com/org/repo/releases/download/v1.0.3/MicroClawSetup.exe",
+        releasedAt: "2026-12-05T02:00:00.000Z",
+        sha256: "a".repeat(64),
+        releaseNotes: ["Show MicroClaw commit in About view"],
+      }),
+    });
+
+    expect(result).toEqual({
+      status: "update-available",
+      currentVersion: "1.0.2",
+      latestVersion: "1.0.3",
+      downloadUrl: "https://github.com/org/repo/releases/download/v1.0.3/MicroClawSetup.exe",
+      releasedAt: "2026-12-05T02:00:00.000Z",
+      sha256: "a".repeat(64),
+      openclawVersion: undefined,
+      releaseNotes: ["Show MicroClaw commit in About view"],
+    });
+  });
 });

@@ -1,0 +1,52 @@
+# Release Please
+#
+# Automatically maintains a rolling Release PR on main from Conventional Commits
+# (`feat:`, `fix:`, `perf:`, etc.), updating:
+#   - .release-please-manifest.json
+#   - CHANGELOG.md
+#   - desktop/package.json & desktop/package-lock.json
+#
+# Merging the Release PR tags `vX.Y.Z`, creates the GitHub Release, and chains
+# directly into release.yml (via workflow_call) to build, sign, and attach
+# MicroClawSetup.exe, latest.json, and production MSIX assets.
+name: "Release Please"
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+concurrency:
+  group: release-please-${{ github.ref }}
+  cancel-in-progress: false
+
+permissions:
+  contents: write
+  pull-requests: write
+
+jobs:
+  release-please:
+    name: Update Release PR / Tag Release
+    runs-on: ubuntu-latest
+    outputs:
+      release_created: ${{ steps.release.outputs.release_created }}
+      tag_name: ${{ steps.release.outputs.tag_name }}
+      version: ${{ steps.release.outputs.version }}
+    steps:
+      - name: Run release-please
+        id: release
+        uses: googleapis/release-please-action@45996ed1f6d02564a971a2fa1b5860e934307cf7 # v5.0.0
+        with:
+          config-file: release-please-config.json
+          manifest-file: .release-please-manifest.json
+
+  release:
+    name: Build & Publish Release Assets
+    needs: release-please
+    if: ${{ needs.release-please.outputs.release_created == 'true' }}
+    uses: ./.github/workflows/release.yml
+    with:
+      tag: ${{ needs.release-please.outputs.tag_name }}
+      sign: true
+      publish_release: true
+    secrets: inherit
