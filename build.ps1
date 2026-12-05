@@ -232,7 +232,17 @@ Start-BuildStage 'Preflight: verify core resource target'
 if ($LASTEXITCODE -ne 0) { throw 'Packaged OpenClaw resources do not match the installer target' }
 
 Start-BuildStage 'Preflight: desktop toolchain context'
-$desktopContext = @((& node --version), (& npm --version), $PSVersionTable.PSVersion.ToString(), $buildRegistry)
+$desktopGitHead = ''
+$desktopGitDirty = ''
+try {
+    $rev = (& git -C $root rev-parse --short=7 HEAD 2>$null)
+    if ($LASTEXITCODE -eq 0 -and $rev) {
+        $desktopGitHead = $rev.Trim()
+        $porcelain = (& git -C $root status --porcelain --untracked-files=no 2>$null)
+        if ($LASTEXITCODE -eq 0 -and $porcelain) { $desktopGitDirty = 'dirty' }
+    }
+} catch { }
+$desktopContext = @((& node --version), (& npm --version), $PSVersionTable.PSVersion.ToString(), $buildRegistry, $desktopGitHead, $desktopGitDirty)
 $signingConfigured = [bool]($env:CSC_LINK -or $env:WIN_CSC_LINK -or $env:CSC_NAME -or
     $env:WIN_CSC_SUBJECT_NAME -or $env:WIN_CSC_SHA1 -or $env:TRUSTED_SIGNING_ENDPOINT -or
     $env:TRUSTED_SIGNING_ACCOUNT -or $env:TRUSTED_SIGNING_PROFILE)
@@ -247,6 +257,7 @@ $distDir = "$root\desktop\dist"
 if (-not $desktopCache.hit -and (Test-Path $distDir)) {
     Remove-Item "$distDir\*.js" -Force -ErrorAction SilentlyContinue
     Remove-Item "$distDir\*.js.map" -Force -ErrorAction SilentlyContinue
+    Remove-Item "$distDir\build-info.json" -Force -ErrorAction SilentlyContinue
     Write-Host "  Cleaned desktop\dist\"
 }
 

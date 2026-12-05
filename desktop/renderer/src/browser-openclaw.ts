@@ -256,11 +256,19 @@ export function createBrowserOpenClawMock(): OpenClawAPI {
         return browserAgentsSnapshot();
       },
     },
+    app: {
+      getInfo: async () => ({
+        version: "1.0.2",
+        commit: null,
+        dirty: false,
+        buildDate: null,
+      }),
+    },
     updates: {
       check: async () => ({
         status: "up-to-date",
-        currentVersion: "1.0.0",
-        latestVersion: "1.0.0",
+        currentVersion: "1.0.2",
+        latestVersion: "1.0.2",
       }),
     },
     chat: {

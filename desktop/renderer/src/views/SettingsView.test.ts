@@ -2905,3 +2905,88 @@ describe("SettingsView search autosave events", () => {
     expect(toast).not.toHaveBeenCalled();
   });
 });
+
+describe("SettingsView About version", () => {
+  it("displays real MicroClaw version and commit from app.getInfo and copies it cleanly", async () => {
+    routeState.section = "about";
+    setLocale("zh-CN");
+    const mock = createBrowserOpenClawMock();
+    const getInfo = vi.fn().mockResolvedValue({
+      version: "1.0.2",
+      commit: "c5134c3",
+      dirty: false,
+      buildDate: "2026-12-05T01:30:00.000Z",
+    });
+    window.openclaw = {
+      ...mock,
+      app: { getInfo },
+    } as unknown as OpenClawAPI;
+    const writeText = vi.fn().mockResolvedValue(undefined);
+    Object.defineProperty(navigator, "clipboard", {
+      value: { writeText },
+      configurable: true,
+    });
+    const successToast = vi.spyOn(ElMessage, "success").mockImplementation(() => ({}) as never);
+
+    const wrapper = shallowMount(SettingsView, {
+      global: { plugins: [createPinia()] },
+    });
+    await flushPromises();
+
+    expect(getInfo).toHaveBeenCalledOnce();
+    const versionText = wrapper.get('[data-testid="about-version"]').text();
+    expect(versionText).toBe("版本 1.0.2 (c5134c3)");
+    expect(versionText).not.toContain("2026.");
+
+    await wrapper.get('[data-testid="about-copy-version"]').trigger("click");
+    await flushPromises();
+    expect(writeText).toHaveBeenCalledExactlyOnceWith(`${t("app.name")} 1.0.2 (c5134c3)`);
+    expect(successToast).toHaveBeenCalledOnce();
+    wrapper.unmount();
+  });
+
+  it("omits commit suffix when commit metadata is unavailable and marks dirty builds", async () => {
+    routeState.section = "about";
+    setLocale("en-US");
+    const mock = createBrowserOpenClawMock();
+    window.openclaw = {
+      ...mock,
+      app: {
+        getInfo: vi.fn().mockResolvedValue({
+          version: "1.0.2",
+          commit: null,
+          dirty: false,
+          buildDate: null,
+        }),
+      },
+    } as unknown as OpenClawAPI;
+
+    const cleanWrapper = shallowMount(SettingsView, {
+      global: { plugins: [createPinia()] },
+    });
+    await flushPromises();
+    expect(cleanWrapper.get('[data-testid="about-version"]').text()).toBe("Version 1.0.2");
+    cleanWrapper.unmount();
+
+    window.openclaw = {
+      ...mock,
+      app: {
+        getInfo: vi.fn().mockResolvedValue({
+          version: "1.0.2",
+          commit: "a1b2c3d",
+          dirty: true,
+          buildDate: "2026-12-05T01:30:00.000Z",
+        }),
+      },
+    } as unknown as OpenClawAPI;
+
+    const dirtyWrapper = shallowMount(SettingsView, {
+      global: { plugins: [createPinia()] },
+    });
+    await flushPromises();
+    expect(dirtyWrapper.get('[data-testid="about-version"]').text()).toBe(
+      "Version 1.0.2 (a1b2c3d-dirty)",
+    );
+    dirtyWrapper.unmount();
+  });
+});

@@ -14,14 +14,29 @@
 # are not re-evaluated.
 #
 # Triggers:
-#   - push of a version tag (v*)   -> publishes a release for that tag
-#   - manual workflow_dispatch    -> builds artifacts; signing/publishing are explicit inputs
+#   - workflow_call from release-please.yml -> builds/signs and attaches assets to the tag release
+#   - push of a version tag (v*)            -> publishes a release for that tag
+#   - manual workflow_dispatch              -> builds artifacts; signing/publishing are explicit inputs
 # Main pushes get unsigned packaging validation from pr-build.yml.
 name: "Release"
 
 on:
   push:
     tags: ["v*"]
+  workflow_call:
+    inputs:
+      tag:
+        description: "Release tag to check out and publish (for example v1.0.3)"
+        type: string
+        required: true
+      sign:
+        description: "Code-sign MicroClawSetup.exe when signing secrets are configured"
+        type: boolean
+        default: true
+      publish_release:
+        description: "Upload built artifacts to the GitHub Release for the tag"
+        type: boolean
+        default: true
   workflow_dispatch:
     inputs:
       sign:
@@ -34,7 +49,7 @@ on:
         default: false
 
 concurrency:
-  group: release-${{ github.ref }}
+  group: release-${{ inputs.tag || github.ref }}
   cancel-in-progress: false
 
 permissions:
@@ -58,20 +73,54 @@ jobs:
       # runs only when the "sign" input is checked. When disabled we pass empty
       # strings so the signer no-ops and you get an unsigned MicroClawSetup.exe
       # (useful while the signing approach is still under discussion).
-      TRUSTED_SIGNING_ENDPOINT: ${{ (github.event_name != 'workflow_dispatch' || inputs.sign) && secrets.TRUSTED_SIGNING_ENDPOINT || '' }}
-      TRUSTED_SIGNING_ACCOUNT: ${{ (github.event_name != 'workflow_dispatch' || inputs.sign) && secrets.TRUSTED_SIGNING_ACCOUNT || '' }}
-      TRUSTED_SIGNING_PROFILE: ${{ (github.event_name != 'workflow_dispatch' || inputs.sign) && secrets.TRUSTED_SIGNING_PROFILE || '' }}
+      TRUSTED_SIGNING_ENDPOINT: ${{ (github.event_name == 'push' || inputs.sign) && secrets.TRUSTED_SIGNING_ENDPOINT || '' }}
+      TRUSTED_SIGNING_ACCOUNT: ${{ (github.event_name == 'push' || inputs.sign) && secrets.TRUSTED_SIGNING_ACCOUNT || '' }}
+      TRUSTED_SIGNING_PROFILE: ${{ (github.event_name == 'push' || inputs.sign) && secrets.TRUSTED_SIGNING_PROFILE || '' }}
       # DefaultAzureCredential for the Trusted Signing client.
-      AZURE_TENANT_ID: ${{ (github.event_name != 'workflow_dispatch' || inputs.sign) && secrets.AZURE_TENANT_ID || '' }}
-      AZURE_CLIENT_ID: ${{ (github.event_name != 'workflow_dispatch' || inputs.sign) && secrets.AZURE_CLIENT_ID || '' }}
-      AZURE_CLIENT_SECRET: ${{ (github.event_name != 'workflow_dispatch' || inputs.sign) && secrets.AZURE_CLIENT_SECRET || '' }}
+      AZURE_TENANT_ID: ${{ (github.event_name == 'push' || inputs.sign) && secrets.AZURE_TENANT_ID || '' }}
+      AZURE_CLIENT_ID: ${{ (github.event_name == 'push' || inputs.sign) && secrets.AZURE_CLIENT_ID || '' }}
+      AZURE_CLIENT_SECRET: ${{ (github.event_name == 'push' || inputs.sign) && secrets.AZURE_CLIENT_SECRET || '' }}
       MSIX_PRODUCTION_IDENTITY_CONFIGURED: ${{ secrets.MSIX_IDENTITY_NAME != '' && secrets.MSIX_PUBLISHER != '' && secrets.MSIX_PUBLISHER_DISPLAY_NAME != '' && secrets.MSIX_APPLICATION_ID != '' }}
 
     steps:
       - name: Checkout repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          ref: ${{ inputs.tag || '' }}
           submodules: recursive
+
+      - name: Resolve and verify release version
+        id: version
+        env:
+          INPUT_TAG: ${{ inputs.tag || '' }}
+          GITHUB_REF_NAME: ${{ github.ref_name }}
+          GITHUB_REF: ${{ github.ref }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $pkgVersion = (Get-Content 'desktop\package.json' -Raw | ConvertFrom-Json).version
+          if (-not $pkgVersion -or $pkgVersion -notmatch '^\d+\.\d+\.\d+$') {
+            throw "desktop/package.json version must be three-part numeric semver, got: $pkgVersion"
+          }
+          $tag = ''
+          if ($env:INPUT_TAG) {
+            $tag = $env:INPUT_TAG
+          } elseif ($env:GITHUB_REF -like 'refs/tags/v*') {
+            $tag = $env:GITHUB_REF_NAME
+          }
+          if ($tag) {
+            $tagVersion = $tag -replace '^v', ''
+            if ($tagVersion -ne $pkgVersion) {
+              throw "Release tag '$tag' does not match desktop/package.json version '$pkgVersion'."
+            }
+          }
+          $effectiveTag = if ($tag) { $tag } else { "v$pkgVersion" }
+          $hasReleaseTag = if ($tag) { 'true' } else { 'false' }
+          Add-Content -LiteralPath $env:GITHUB_OUTPUT -Encoding utf8 -Value @(
+            "version=$pkgVersion",
+            "tag=$effectiveTag",
+            "has_tag=$hasReleaseTag"
+          )
+          Write-Host "Release version: $pkgVersion (tag=$effectiveTag, has_tag=$hasReleaseTag)"
 
       # GitHub-hosted windows-latest ships older/other toolchain versions than
       # build.ps1 expects, so pin them explicitly with the setup-* actions
@@ -143,8 +192,28 @@ jobs:
           MSIX_PUBLISHER: ${{ secrets.MSIX_PUBLISHER || 'CN=MicroClaw Test' }}
           MSIX_PUBLISHER_DISPLAY_NAME: ${{ secrets.MSIX_PUBLISHER_DISPLAY_NAME || 'MicroClaw' }}
           MSIX_APPLICATION_ID: ${{ secrets.MSIX_APPLICATION_ID || 'MicroClaw' }}
-          MSIX_VERSION: ${{ startsWith(github.ref, 'refs/tags/v') && github.ref_name || '1.0.0' }}
+          MSIX_VERSION: ${{ steps.version.outputs.version }}
         run: npm run dist:msix --prefix desktop
+
+      - name: Generate update manifest (latest.json)
+        env:
+          RELEASE_VERSION: ${{ steps.version.outputs.version }}
+          RELEASE_TAG: ${{ steps.version.outputs.tag }}
+          UPDATE_DOWNLOAD_BASE_URL: ${{ vars.UPDATE_DOWNLOAD_BASE_URL || '' }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $downloadUrl = if ($env:UPDATE_DOWNLOAD_BASE_URL) {
+            "$($env:UPDATE_DOWNLOAD_BASE_URL.TrimEnd('/'))/MicroClawSetup.exe"
+          } else {
+            "https://github.com/${{ github.repository }}/releases/download/$($env:RELEASE_TAG)/MicroClawSetup.exe"
+          }
+          node scripts/generate-update-manifest.mjs `
+            --version $env:RELEASE_VERSION `
+            --installer 'dist\MicroClawSetup.exe' `
+            --download-url $downloadUrl `
+            --changelog 'CHANGELOG.md' `
+            --output 'dist\latest.json'
+          Get-Content 'dist\latest.json' -Raw
 
       - name: Verify build artifacts
         run: |
@@ -152,7 +221,8 @@ jobs:
           $expected = @(
             'dist\microclaw-portable.zip',
             'dist\MicroClawInstaller.zip',
-            'dist\MicroClawSetup.exe'
+            'dist\MicroClawSetup.exe',
+            'dist\latest.json'
           )
           $missing = $expected | Where-Object { -not (Test-Path $_) }
           if (-not (Get-ChildItem 'desktop\release\MicroClawDesktop-*-x64.msix')) {
@@ -195,7 +265,9 @@ jobs:
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: MicroClawSetup
-          path: dist\MicroClawSetup.exe
+          path: |
+            dist\MicroClawSetup.exe
+            dist\latest.json
           if-no-files-found: error
 
       - name: Upload MSIX artifact
@@ -205,18 +277,22 @@ jobs:
           path: desktop\release\MicroClawDesktop-*-x64.msix
           if-no-files-found: error
 
-      # Publish a GitHub Release with the signed exe when built from a tag.
+      # Publish a GitHub Release with the signed exe + update manifest when built from a tag.
       - name: Publish GitHub Release
-        if: startsWith(github.ref, 'refs/tags/v') && (github.event_name != 'workflow_dispatch' || inputs.publish_release)
+        if: steps.version.outputs.has_tag == 'true' && (github.event_name == 'push' || inputs.publish_release)
         uses: softprops/action-gh-release@efb35369e0ad2afab669f228072c1b0d510eae64 # v3.0.3
         with:
-          files: dist\MicroClawSetup.exe
+          tag_name: ${{ steps.version.outputs.tag }}
+          files: |
+            dist\MicroClawSetup.exe
+            dist\latest.json
           fail_on_unmatched_files: true
-          generate_release_notes: true
+          generate_release_notes: ${{ github.event_name != 'workflow_call' }}
 
       - name: Publish production-identity MSIX
-        if: startsWith(github.ref, 'refs/tags/v') && (github.event_name != 'workflow_dispatch' || inputs.publish_release) && env.MSIX_PRODUCTION_IDENTITY_CONFIGURED == 'true'
+        if: steps.version.outputs.has_tag == 'true' && (github.event_name == 'push' || inputs.publish_release) && env.MSIX_PRODUCTION_IDENTITY_CONFIGURED == 'true'
         uses: softprops/action-gh-release@efb35369e0ad2afab669f228072c1b0d510eae64 # v3.0.3
         with:
+          tag_name: ${{ steps.version.outputs.tag }}
           files: desktop\release\MicroClawDesktop-*-x64.msix
           fail_on_unmatched_files: true

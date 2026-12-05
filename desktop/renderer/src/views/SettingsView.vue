@@ -925,7 +925,35 @@
             <div class="about-card-content">
               <img class="about-icon" :src="microclawLogo" alt="MicroClaw" />
               <div class="about-name">{{ t("app.name") }}</div>
-              <div class="about-version">{{ t("settings.version") }}</div>
+              <div class="about-version-row">
+                <div class="about-version" data-testid="about-version">
+                  {{ appVersionText }}
+                </div>
+                <button
+                  v-if="formattedAppVersion"
+                  type="button"
+                  class="about-copy-btn"
+                  data-testid="about-copy-version"
+                  :title="t('settings.copyVersion')"
+                  :aria-label="t('settings.copyVersion')"
+                  @click="copyAppVersion"
+                >
+                  <svg
+                    width="13"
+                    height="13"
+                    viewBox="0 0 24 24"
+                    fill="none"
+                    stroke="currentColor"
+                    stroke-width="2"
+                    stroke-linecap="round"
+                    stroke-linejoin="round"
+                    aria-hidden="true"
+                  >
+                    <rect x="9" y="9" width="13" height="13" rx="2" ry="2" />
+                    <path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1" />
+                  </svg>
+                </button>
+              </div>
               <el-button
                 type="primary"
                 plain
@@ -1050,8 +1078,20 @@ const SkillsDevPanel = devSettingsEnabled
 
 const activeSection = ref("general");
 const exportingGatewayLogs = ref(false);
+const appBuildInfo = ref<AppBuildInfo | null>(null);
 const updateChecking = ref(false);
 const updateResult = ref<UpdateCheckResult | null>(null);
+
+const formattedAppVersion = computed(() => {
+  const info = appBuildInfo.value;
+  if (!info?.version) return "";
+  if (!info.commit) return info.version;
+  return `${info.version} (${info.commit}${info.dirty ? "-dirty" : ""})`;
+});
+
+const appVersionText = computed(() =>
+  formattedAppVersion.value ? t("settings.version", { version: formattedAppVersion.value }) : "",
+);
 
 const updateStatusTitle = computed(() => {
   if (!updateResult.value) return "";
@@ -2166,6 +2206,14 @@ onMounted(async () => {
     applyWindowsNodeMxcDisplayStatus(snapshot);
   });
   window.addEventListener("focus", handleSettingsWindowFocus);
+  if (typeof window.openclaw.app?.getInfo === "function") {
+    void window.openclaw.app
+      .getInfo()
+      .then((info) => {
+        if (!modelViewDisposed && info?.version) appBuildInfo.value = info;
+      })
+      .catch(() => {});
+  }
   if (activeSection.value === "security") {
     void loadWindowsNodeMxcStatus();
   }
@@ -2539,6 +2587,16 @@ const eulaUrl = computed(() =>
     ? "https://microclaw.microsoft.com/eula.html"
     : "https://microclaw.microsoft.com/eula.en.html",
 );
+
+async function copyAppVersion() {
+  if (!formattedAppVersion.value) return;
+  try {
+    await navigator.clipboard.writeText(`${t("app.name")} ${formattedAppVersion.value}`);
+    ElMessage.success(t("settings.versionCopied"));
+  } catch {
+    ElMessage.error(t("settings.versionCopyFailed"));
+  }
+}
 
 async function checkForUpdates() {
   updateChecking.value = true;
@@ -3025,9 +3083,37 @@ async function clearChatHistory() {
   letter-spacing: -0.01em;
 }
 
+.about-version-row {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
 .about-version {
   font-size: 13px;
   color: var(--text-secondary);
+}
+
+.about-copy-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 22px;
+  height: 22px;
+  padding: 0;
+  border: none;
+  border-radius: 5px;
+  background: transparent;
+  color: var(--text-muted);
+  cursor: pointer;
+  transition:
+    background 0.15s,
+    color 0.15s;
+}
+
+.about-copy-btn:hover {
+  background: var(--bg-hover);
+  color: var(--text-primary);
 }
 
 .update-check-btn {

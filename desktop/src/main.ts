@@ -109,6 +109,7 @@ import {
   reconcileWindowsNodeMxcFolders,
 } from "./windows-node-mxc-folder-cleanup";
 import { resolveSupportedLocale } from "./i18n";
+import { readAppBuildInfo } from "./build-info";
 import { checkForUpdates } from "./update-checker";
 import { getUsdToCnyRate } from "./exchange-rate";
 import { BackgroundUsageLedger } from "./background-usage-ledger";
@@ -9673,7 +9674,11 @@ function registerIpcHandlers(): void {
     },
   );
 
-  // --- Updates ---
+  // --- App Info & Updates ---
+  ipcMain.handle("app:get-info", () => {
+    return readAppBuildInfo(app.getVersion());
+  });
+
   ipcMain.handle("updates:check", () => {
     return checkForUpdates({
       currentVersion: app.getVersion(),
