@@ -52,6 +52,7 @@ class WindowsDesktop(BaseEnvironment):
             not in {
                 "goals-chat-lifecycle",
                 "goals-agent-isolation",
+                "local-model-ui-lifecycle",
             }
             or not (definition / "desktop.json").is_file()
         ):

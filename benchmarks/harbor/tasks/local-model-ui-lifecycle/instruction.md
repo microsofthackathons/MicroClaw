@@ -1,0 +1,1 @@
+From a clean zh-CN profile with no local model plugin or GGUF files installed, open Settings -> Models -> Local Model, install the llama.cpp provider and download Qwen3.5 4B Q4_K_M through the real UI dialogs while recording modal UX telemetry and enforcing zero errors, complete two live local-model chat turns, then remove the local model connection and verify clean deactivation.

@@ -17,3 +17,12 @@ export interface LocalModelCatalogEntry {
 export function isManagedLocalModel(modelRef: string): boolean {
   return LOCAL_MODEL_PRESETS.some((model) => model.modelRef === modelRef);
 }
+
+/**
+ * Local llama.cpp models share a single local inference slot and can take tens of
+ * seconds on CPU, so firing a background LLM title-summary turn after every reply
+ * routinely times out and blocks follow-up user turns and model settings changes.
+ */
+export function shouldSkipSessionTitleGeneration(modelRef: string | undefined): boolean {
+  return typeof modelRef === "string" && modelRef.startsWith("llama-cpp/");
+}

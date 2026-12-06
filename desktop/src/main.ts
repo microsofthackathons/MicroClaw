@@ -39,6 +39,7 @@ import {
   LocalModelService,
   supportsLocalModelGatewayVersion,
 } from "./local-model-service";
+import { shouldSkipSessionTitleGeneration } from "./local-model-catalog";
 import { assertChatModelSupported } from "./provider-model-capabilities";
 import {
   assertGitHubCopilotEnabled,
@@ -870,16 +871,17 @@ async function withWindowsNodeMxcModelUpdate<T>(
   );
 }
 
-async function assertChatModelEnabled(sessionKey?: string): Promise<void> {
+async function assertChatModelEnabled(sessionKey?: string): Promise<string | undefined> {
   let modelRef = getPrimaryModel(readConfig());
   if (sessionKey && gwClient && supportsLocalModelGatewayVersion(gwClient.serverVersion)) {
     modelRef = (await sessionModelService.get(sessionKey)).modelRef ?? modelRef;
   }
   if (modelRef) assertChatModelSupported(modelRef);
+  return modelRef;
 }
 
 async function withInternalModelChat<T>(
-  operation: () => Promise<T>,
+  operation: (modelRef: string | undefined) => Promise<T>,
   sessionKey?: string,
 ): Promise<T> {
   if (modelConfigurationMutationInProgress)
@@ -889,8 +891,8 @@ async function withInternalModelChat<T>(
   const key = `internal:model-operation:${randomUUID()}`;
   activeModelSessions.add(key);
   try {
-    await assertChatModelEnabled(sessionKey);
-    return await operation();
+    const modelRef = await assertChatModelEnabled(sessionKey);
+    return await operation(modelRef);
   } finally {
     activeModelSessions.delete(key);
   }
@@ -8511,7 +8513,10 @@ function registerIpcHandlers(): void {
     sessionModelService.assertChatAllowed();
     const client = gwClient;
     return withInternalModelChat(
-      () => client.generateSessionTitle(params.sessionKey),
+      (modelRef) =>
+        shouldSkipSessionTitleGeneration(modelRef)
+          ? Promise.resolve(null)
+          : client.generateSessionTitle(params.sessionKey),
       params.sessionKey,
     );
   });

@@ -14,7 +14,7 @@ import path from "node:path";
 import { spawnSync } from "node:child_process";
 import { pathToFileURL } from "node:url";
 import { describe, expect, it, vi } from "vitest";
-import { LOCAL_MODEL_PRESETS } from "./local-model-catalog";
+import { LOCAL_MODEL_PRESETS, shouldSkipSessionTitleGeneration } from "./local-model-catalog";
 // @ts-expect-error External ESM preload runs in the supported Gateway runtime.
 import * as compatibility from "./openclaw-local-model-compat.mjs";
 const {
@@ -78,6 +78,14 @@ describe("pinned ModelScope-only model sources", () => {
       }
     }
     expect(LOCAL_MODEL_PRESETS[0].cacheFile).toMatch(/^hf_unsloth_Qwen3.5-4B/);
+  });
+
+  it("skips automatic LLM session-title generation only for local llama-cpp models", () => {
+    expect(shouldSkipSessionTitleGeneration("llama-cpp/qwen3.5-4b-q4_k_m")).toBe(true);
+    expect(shouldSkipSessionTitleGeneration("llama-cpp/custom")).toBe(true);
+    expect(shouldSkipSessionTitleGeneration("github-copilot/gemini-4-neon")).toBe(false);
+    expect(shouldSkipSessionTitleGeneration("qwen/qwen3.7-plus")).toBe(false);
+    expect(shouldSkipSessionTitleGeneration(undefined)).toBe(false);
     expect(resolveModelScopeSource("C:\\models\\own.gguf")).toBe("C:\\models\\own.gguf");
   });
 

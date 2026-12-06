@@ -33,32 +33,38 @@ export function validateConfig(config, selection = defaultTask) {
   if (config?.schema !== 1) return ["schema"];
   const missing = [...task.configuration(config)];
   if (scenario) missing.push("scenario.unsupported");
-  if (config.uiOnly === true) missing.push("model.inference-required");
+  const uiOnly = config.uiOnly === true && task.uiOnlySupported === true;
+  if (config.uiOnly === true && !uiOnly) missing.push("model.inference-required");
   if (
     config.evidence?.privacy !== undefined &&
     !["redacted", "local-details"].includes(config.evidence.privacy)
   )
     missing.push("evidence.privacy");
   const provider = config.model?.provider ?? "openai-compatible";
-  if (!["openai-compatible", "github-copilot"].includes(provider)) missing.push("model.provider");
+  if (!uiOnly && !["openai-compatible", "github-copilot"].includes(provider))
+    missing.push("model.provider");
   for (const [name, value] of [
     ["appPath", config.appPath],
-    ["model.id", config.model?.id],
-    ...(provider === "github-copilot"
-      ? [
-          ["model.credentialCache", config.model?.credentialCache],
-          ["model.runtimeDir", config.model?.runtimeDir],
-        ]
+    ...(uiOnly
+      ? []
       : [
-          ["model.baseUrl", config.model?.baseUrl],
-          ["model.apiKey", config.model?.apiKey],
+          ["model.id", config.model?.id],
+          ...(provider === "github-copilot"
+            ? [
+                ["model.credentialCache", config.model?.credentialCache],
+                ["model.runtimeDir", config.model?.runtimeDir],
+              ]
+            : [
+                ["model.baseUrl", config.model?.baseUrl],
+                ["model.apiKey", config.model?.apiKey],
+              ]),
         ]),
   ]) {
     if (typeof value !== "string" || !value.trim()) missing.push(name);
   }
   if (typeof config.appPath === "string" && config.appPath && !path.isAbsolute(config.appPath))
     missing.push("appPath.absolute");
-  if (provider === "github-copilot") {
+  if (!uiOnly && provider === "github-copilot") {
     if (
       typeof config.model?.id === "string" &&
       !/^[a-zA-Z0-9][a-zA-Z0-9._:-]*$/.test(config.model.id)
@@ -67,7 +73,7 @@ export function validateConfig(config, selection = defaultTask) {
     for (const key of ["credentialCache", "runtimeDir"])
       if (config.model?.[key] && !path.isAbsolute(config.model[key]))
         missing.push(`model.${key}.absolute`);
-  } else if (config.model?.baseUrl) {
+  } else if (!uiOnly && config.model?.baseUrl) {
     try {
       const url = new URL(config.model.baseUrl);
       if (!["http:", "https:"].includes(url.protocol) || url.username || url.password)

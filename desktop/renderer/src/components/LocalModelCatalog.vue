@@ -176,8 +176,21 @@ function warning(model: LocalModelCatalogEntry): string {
   const fit = recommendation.value.fit[model.modelRef];
   return fit && fit !== "fits" && fit !== "unknown" ? t(`localCatalog.fit.${fit}`) : "";
 }
+function isCurrentDefault(model: LocalModelCatalogEntry): boolean {
+  return Boolean(
+    props.currentModelRef &&
+    props.currentModelRef === model.modelRef &&
+    model.fileStatus === "present" &&
+    props.busyModelRef !== model.modelRef &&
+    props.selectingModelRef !== model.modelRef,
+  );
+}
 function isDisabled(model: LocalModelCatalogEntry): boolean {
-  return Boolean(props.disabled || (props.busyModelRef && props.busyModelRef !== model.modelRef));
+  return Boolean(
+    props.disabled ||
+    isCurrentDefault(model) ||
+    (props.busyModelRef && props.busyModelRef !== model.modelRef),
+  );
 }
 function actionLabel(model: LocalModelCatalogEntry): string {
   return t(
@@ -187,9 +200,11 @@ function actionLabel(model: LocalModelCatalogEntry): string {
         : "fixedLocal.preparing"
       : props.busyModelRef === model.modelRef
         ? "localModel.viewSetup"
-        : model.fileStatus === "present"
-          ? "localModel.useModel"
-          : "localCatalog.downloadModel",
+        : isCurrentDefault(model)
+          ? "localModel.inUse"
+          : model.fileStatus === "present"
+            ? "localModel.useModel"
+            : "localCatalog.downloadModel",
   );
 }
 </script>

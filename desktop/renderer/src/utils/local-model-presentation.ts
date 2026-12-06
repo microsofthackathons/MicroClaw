@@ -3,19 +3,26 @@ import type { LocalModelStep } from "../../../src/local-model-types";
 export interface ManagedDownloadProgress {
   stage: "chat" | "embedding" | "runtime";
   percent: number;
-  downloadedGB: string;
-  totalGB: string;
-  speedMBps: number;
+  downloadedGB?: string;
+  totalGB?: string;
+  speedMBps?: number;
 }
 
 const DOWNLOAD_PROGRESS =
   /^Downloading (.{1,160}?)(?:…|\.{3})\s*(\d{1,3})% \((\d+(?:\.\d+)?)\/(\d+(?:\.\d+)?) GB, (\d+(?:\.\d+)?) MB\/s\)$/u;
+const RUNTIME_PERCENT_ONLY_PROGRESS = /^Downloading llama\.cpp runtime(?:…|\.{3})\s*(\d{1,3})%$/u;
 
 export function parseManagedDownloadProgress(
   message: string | undefined,
   modelName: string | undefined,
 ): ManagedDownloadProgress | null {
   if (!message || message.length > 512) return null;
+  const runtimeOnly = RUNTIME_PERCENT_ONLY_PROGRESS.exec(message);
+  if (runtimeOnly) {
+    const percent = Number(runtimeOnly[1]);
+    if (!Number.isFinite(percent) || percent > 100) return null;
+    return { stage: "runtime", percent };
+  }
   const match = DOWNLOAD_PROGRESS.exec(message);
   if (!match) return null;
   const [, label, percentText, downloadedGB, totalGB, speedText] = match;
@@ -31,16 +38,50 @@ export function parseManagedDownloadProgress(
   const speedMBps = Number(speedText);
   const downloaded = Number(downloadedGB);
   const total = Number(totalGB);
-  if (
-    !stage ||
-    ![percent, speedMBps, downloaded, total].every(Number.isFinite) ||
-    percent > 100 ||
-    total <= 0 ||
-    downloaded > total
-  ) {
+  if (!stage || ![percent, speedMBps, downloaded, total].every(Number.isFinite) || percent > 100) {
     return null;
   }
+  if (total <= 0) {
+    // Upstream formats small runtime archives (<50 MB) in GB with 1 decimal place as 0.0/0.0 GB.
+    if (stage === "runtime" && downloaded === 0) {
+      return { stage, percent, speedMBps };
+    }
+    return null;
+  }
+  if (downloaded > total) return null;
   return { stage, percent, downloadedGB, totalGB, speedMBps };
+}
+
+const TRANSIENT_BLOCKER_KEYS: Record<string, string> = {
+  "Wait for the active chat response before changing the model": "localModel.streaming",
+  "A model configuration change is in progress": "localModel.blocker.configChangeInProgress",
+};
+
+const KNOWN_BLOCKER_KEYS: Record<string, string> = {
+  ...TRANSIENT_BLOCKER_KEYS,
+  "This Gateway configuration is locked while Windows Node + MXC mode is enabled":
+    "localModel.blocker.mxcLocked",
+  "Gateway is not connected": "localModel.blocker.gatewayDisconnected",
+  "Local model setup requires the Gateway managed by MicroClaw":
+    "localModel.blocker.managedGatewayRequired",
+  "The Gateway does not allow plugin or model configuration changes":
+    "localModel.blocker.gatewayReadOnly",
+};
+
+export function isTransientLocalModelBlocker(blocker: string): boolean {
+  return Object.prototype.hasOwnProperty.call(TRANSIENT_BLOCKER_KEYS, blocker);
+}
+
+export function hasOnlyTransientLocalModelBlockers(blockers: readonly string[]): boolean {
+  return blockers.length > 0 && blockers.every(isTransientLocalModelBlocker);
+}
+
+export function localizeLocalModelBlocker(
+  blocker: string,
+  translate: (key: string) => string,
+): string {
+  const key = KNOWN_BLOCKER_KEYS[blocker];
+  return key ? translate(key) : blocker;
 }
 
 export interface ManagedDownloadSummary {

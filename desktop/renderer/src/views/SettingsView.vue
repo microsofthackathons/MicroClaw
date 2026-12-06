@@ -310,7 +310,7 @@
                       ? "settings.connected"
                       : provider.missing
                         ? "localModel.filesMissing"
-                        : provider.models.length || provider.removable
+                        : provider.configured || provider.models.length || provider.removable
                           ? "localModel.configured"
                           : "modelManager.notConfigured",
                   )
@@ -439,7 +439,11 @@
             </div>
           </section>
         </div>
-        <div v-if="localOperation?.busy" class="local-setup-status" role="status">
+        <div
+          v-if="localOperation?.busy && !showLocalSetup"
+          class="local-setup-status"
+          role="status"
+        >
           <span>{{ t("localModel.setupPending") }}</span>
           <el-button size="small" text @click="openLocalModel()">
             {{ t("localModel.viewSetup") }}
@@ -1010,7 +1014,16 @@
 </template>
 
 <script setup lang="ts">
-import { ref, reactive, onMounted, onUnmounted, watch, computed, defineAsyncComponent } from "vue";
+import {
+  ref,
+  reactive,
+  onMounted,
+  onUnmounted,
+  watch,
+  computed,
+  defineAsyncComponent,
+  nextTick,
+} from "vue";
 import { useRoute } from "vue-router";
 import { useGatewayStore } from "@/stores/gateway";
 import { useChatStore } from "@/stores/chat";
@@ -1600,6 +1613,8 @@ const customModels = ref<ConfiguredModel[]>([]);
 const modelFormSelections = ref<Record<string, string>>({});
 const selectedModel = ref("");
 const copilotModelsLoading = ref(false);
+const copilotAuthenticated = ref(false);
+const hasCopilotAuthProfile = ref(false);
 const copilotDisconnecting = ref(false);
 const switchingModelRef = ref("");
 const removingModelRef = ref("");
@@ -1666,6 +1681,10 @@ const providerCards = computed(() => {
       models,
       signupUrl: getManagedModelProvider(key)?.signupUrl ?? "",
       editableModels: key === "github-copilot" || getManagedModelProvider(key) ? [] : models,
+      configured:
+        key === "github-copilot"
+          ? Boolean(models.length || copilotAuthenticated.value || hasCopilotAuthProfile.value)
+          : Boolean(models.length || providerCatalogInputs.value[key]),
       removable:
         key === "llama-cpp"
           ? Boolean(localProviderReady.value || providerCatalogInputs.value[key])
@@ -1752,6 +1771,11 @@ function openLocalModel(modelRef?: string) {
   if (modelActionBusy.value) return;
   localTargetModel.value = modelRef;
   showLocalSetup.value = true;
+  void nextTick(() => {
+    document
+      .getElementById("provider-panel-llama-cpp")
+      ?.scrollIntoView?.({ behavior: "smooth", block: "nearest" });
+  });
 }
 
 async function prepareCloudChange(): Promise<boolean> {
@@ -2099,8 +2123,24 @@ watch(activeSection, (v) => {
   }
 });
 
+function configHasGitHubCopilotAuthProfile(config: unknown): boolean {
+  if (!config || typeof config !== "object" || Array.isArray(config)) return false;
+  const auth = (config as Record<string, unknown>).auth;
+  if (!auth || typeof auth !== "object" || Array.isArray(auth)) return false;
+  const profiles = (auth as Record<string, unknown>).profiles;
+  if (!profiles || typeof profiles !== "object" || Array.isArray(profiles)) return false;
+  return Object.values(profiles).some(
+    (profile) =>
+      Boolean(profile) &&
+      typeof profile === "object" &&
+      !Array.isArray(profile) &&
+      (profile as Record<string, unknown>).provider === "github-copilot",
+  );
+}
+
 function applyModelsConfig(config: any): void {
   defaultAgentOverride.value = getDefaultAgentModelOverride(config);
+  hasCopilotAuthProfile.value = configHasGitHubCopilotAuthProfile(config);
   const parsed = readConfiguredModels(config);
   customModels.value = parsed.models;
   selectedModel.value = parsed.primary;
@@ -2148,6 +2188,7 @@ async function loadSettingsGitHubCopilotModels(): Promise<void> {
   try {
     const status = await window.openclaw.model.getGitHubCopilotStatus();
     if (generation !== copilotModelsGeneration) return;
+    copilotAuthenticated.value = Boolean(status.authenticated);
     if (!status.authenticated) {
       copilotModelsLoading.value = false;
       return;
@@ -2459,6 +2500,8 @@ async function disconnectGitHubCopilot() {
     });
 
     await window.openclaw.model.disconnectGitHubCopilot();
+    copilotAuthenticated.value = false;
+    hasCopilotAuthProfile.value = false;
 
     await refreshModelsConfig();
     ElMessage.success(t("settings.copilotDisconnected"));

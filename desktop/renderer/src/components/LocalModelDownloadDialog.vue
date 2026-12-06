@@ -16,6 +16,7 @@
           <button
             class="close-button"
             :aria-label="t('common.close')"
+            :title="operation?.busy ? t('fixedLocal.cancelDownload') : t('common.close')"
             :disabled="providerPending || closing || selecting || pending || loading"
             @click="close"
           >
@@ -64,14 +65,18 @@
             >
               <div class="download-amount">
                 <span>{{
-                  t("fixedLocal.downloadedAmount", {
-                    current: downloadProgress.downloadedGB,
-                    total: downloadProgress.totalGB,
-                  })
+                  downloadProgress.downloadedGB && downloadProgress.totalGB
+                    ? t("fixedLocal.downloadedAmount", {
+                        current: downloadProgress.downloadedGB,
+                        total: downloadProgress.totalGB,
+                      })
+                    : t("fixedLocal.runtimePackage")
                 }}</span>
                 <strong>{{ downloadProgress.percent }}%</strong>
               </div>
-              <p class="download-speed">{{ displayedSpeed }} MB/s</p>
+              <p v-if="downloadProgress.speedMBps !== undefined" class="download-speed">
+                {{ displayedSpeed }} MB/s
+              </p>
             </div>
             <p
               v-else-if="progressMessage"
@@ -110,7 +115,10 @@
         <p v-if="operation?.cancellationPending" role="status">
           {{ t("localModel.cancelProtected") }}
         </p>
-        <div v-if="!awaitingConsent" class="actions">
+        <p v-if="!awaitingConsent && (providerPending || selecting)" class="hint" role="status">
+          {{ t("fixedLocal.nonCancellableHint") }}
+        </p>
+        <div v-if="!awaitingConsent && !providerPending && !selecting" class="actions">
           <button
             v-if="operation?.phase === 'interrupted' && operation.id === ownedId"
             class="primary"
@@ -119,11 +127,8 @@
           >
             {{ t("localModel.resume") }}
           </button>
-          <button
-            :disabled="providerPending || closing || selecting || pending || loading"
-            @click="close"
-          >
-            {{ t(operation?.busy ? "localModel.cancelSetup" : "common.close") }}
+          <button :disabled="closing || pending || loading" @click="close">
+            {{ t(operation?.busy ? "fixedLocal.cancelDownload" : "common.close") }}
           </button>
         </div>
       </section>
@@ -201,7 +206,7 @@ let smoothedSpeed = 0;
 let lastSpeedSampleAt = 0;
 let lastSpeedDisplayAt = 0;
 watch(downloadProgress, (progress) => {
-  if (!progress) {
+  if (!progress || progress.speedMBps === undefined) {
     speedStage = undefined;
     return;
   }

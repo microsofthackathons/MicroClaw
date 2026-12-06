@@ -1,0 +1,17 @@
+{
+  "schema": 1,
+  "task": "local-model-ui-lifecycle",
+  "language": "zh-CN",
+  "targetModelRef": "llama-cpp/qwen3.5-4b-q4_k_m",
+  "expectedDownloadBytes": 2740937888,
+  "requiredCheckpoints": [
+    "isolated",
+    "initial-clean",
+    "catalog-opened",
+    "install-and-download",
+    "local-chat-verified",
+    "provider-removed",
+    "ux-audit",
+    "cleanup"
+  ]
+}

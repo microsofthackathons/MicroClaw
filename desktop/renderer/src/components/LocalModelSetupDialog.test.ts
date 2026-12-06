@@ -1140,4 +1140,44 @@ describe("LocalModelSetupDialog", () => {
     expect(api.prepare).not.toHaveBeenCalled();
     expect(api.activate).not.toHaveBeenCalled();
   });
+
+  it("auto-recovers from transient active-chat blockers and avoids false MXC read-only notices", async () => {
+    vi.useFakeTimers();
+    try {
+      setLocale("zh-CN");
+      vi.mocked(api.getCapabilities)
+        .mockResolvedValueOnce(
+          ok({
+            ...capabilities,
+            mutable: false,
+            blockers: ["Wait for the active chat response before changing the model"],
+          }),
+        )
+        .mockResolvedValueOnce(ok(capabilities));
+      const wrapper = await open({ removableProvider: true });
+      const blockersText = wrapper.get('[data-testid="local-blockers"]').text();
+      expect(blockersText).toContain("请等待当前回复完成后再更改模型");
+      expect(blockersText).not.toContain("Wait for the active chat response");
+      expect(blockersText).not.toContain("MXC");
+      expect(
+        wrapper.get('[data-testid="remove-provider-llama-cpp"]').attributes("disabled"),
+      ).toBeDefined();
+
+      await vi.advanceTimersByTimeAsync(1500);
+      await flushPromises();
+      expect(wrapper.find('[data-testid="local-blockers"]').exists()).toBe(false);
+      expect(
+        wrapper.get('[data-testid="remove-provider-llama-cpp"]').attributes("disabled"),
+      ).toBeUndefined();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("omits duplicate visible heading and close controls in inline mode", async () => {
+    const wrapper = await open({ inline: true });
+    expect(wrapper.find(".heading").exists()).toBe(false);
+    expect(wrapper.find('[data-testid="local-close"]').exists()).toBe(false);
+    expect(wrapper.get("#local-model-title").classes()).toContain("sr-only");
+  });
 });
