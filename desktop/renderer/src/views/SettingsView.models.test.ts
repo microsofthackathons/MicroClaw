@@ -1236,4 +1236,32 @@ describe("SettingsView model integration", () => {
     expect(config.agents.defaults.model.primary).toBe("cloud/remote");
     expect(config.models.providers["llama-cpp"]).toBeDefined();
   });
+
+  it("keeps GitHub Copilot marked configured when a local model becomes default and hides background setup status while inline setup is open", async () => {
+    delete config.agents.defaults.models;
+    config.agents.defaults.model.primary = "llama-cpp/saved";
+    window.openclaw.model.getGitHubCopilotStatus = vi
+      .fn()
+      .mockResolvedValue({ authenticated: true });
+    window.openclaw.model.listGitHubCopilotModels = vi.fn().mockResolvedValue([]);
+    vi.mocked(window.openclaw.model.local.getOperation).mockResolvedValue({
+      ok: true,
+      value: {
+        id: "download-active",
+        kind: "prepare",
+        phase: "step",
+        agentId: "main",
+        busy: true,
+        cancellationPending: false,
+      },
+    });
+    const { wrapper } = await open();
+    expect(wrapper.get('[data-provider="github-copilot"]').text()).toContain(
+      "Configured connection",
+    );
+    expect(wrapper.find(".local-setup-status").exists()).toBe(true);
+    await wrapper.get('[data-testid="add-local-model"]').trigger("click");
+    await flushPromises();
+    expect(wrapper.find(".local-setup-status").exists()).toBe(false);
+  });
 });

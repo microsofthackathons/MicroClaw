@@ -1,0 +1,21 @@
+schema_version = "1.4"
+
+[task]
+name = "microclaw/local-model-ui-lifecycle"
+description = "Install the llama.cpp provider and Qwen3.5 4B local model from a clean zh-CN profile, audit install modal UX with zero errors, verify live local inference chat turns, and remove the local model connection cleanly."
+keywords = ["microclaw", "local-model", "llama-cpp", "ux-audit", "zh-CN", "windows"]
+
+[metadata]
+execution = "scripted-ui"
+status = "no-cloud-model-required"
+
+[agent]
+timeout_sec = 3000
+
+[verifier]
+timeout_sec = 30
+environment_mode = "shared"
+
+[environment]
+os = "windows"
+network_mode = "public"

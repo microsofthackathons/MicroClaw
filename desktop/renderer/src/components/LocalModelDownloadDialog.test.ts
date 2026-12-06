@@ -559,4 +559,40 @@ describe("fixed local model first-use dialog", () => {
     await flushPromises();
     expect(window.openclaw.model.local.cancel).not.toHaveBeenCalled();
   });
+
+  it("renders localized determinate progress for small 0.0/0.0 GB runtime downloads in zh-CN", async () => {
+    setLocale("zh-CN");
+    const wrapper = await open();
+    listener({
+      ...active,
+      step: {
+        id: "runtime-dl",
+        type: "progress",
+        executor: "gateway",
+        message: "Downloading llama.cpp runtime… 56% (0.0/0.0 GB, 39 MB/s)",
+      },
+    });
+    await flushPromises();
+    expect(wrapper.get(".progress-label").text()).toBe("正在下载运行组件…");
+    expect(wrapper.find(".progress-track.determinate").exists()).toBe(true);
+    const metricsText = wrapper.get('[data-testid="local-download-progress"]').text();
+    expect(metricsText).toContain("56%");
+    expect(metricsText).toContain("39 MB/s");
+    expect(metricsText).not.toContain("Downloading");
+    expect(metricsText).not.toContain("0.0");
+    expect(wrapper.get(".actions button").text()).toBe("取消下载");
+  });
+
+  it("explains non-cancellable runtime installation instead of showing a disabled bottom close button", async () => {
+    setLocale("zh-CN");
+    const wrapper = mount(LocalModelDownloadDialog, {
+      props: { modelRef, downloadRequested: true, providerPending: true },
+      global: { stubs: { teleport: true } },
+    });
+    wrappers.push(wrapper);
+    await flushPromises();
+    expect(wrapper.text()).toContain("此阶段暂不可取消");
+    expect(wrapper.find(".actions").exists()).toBe(false);
+    expect(wrapper.get(".close-button").attributes("disabled")).toBeDefined();
+  });
 });

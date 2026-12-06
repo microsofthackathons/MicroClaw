@@ -826,7 +826,7 @@ export default {
   "modelManager.structuredSecret":
     "This provider uses a structured secret reference. Supply a replacement credential or edit the reference in OpenClaw.",
   "modelManager.providersHint":
-    "Manage connections here. Choose a model for each conversation next to the message box.",
+    "Manage model provider connections and choose the default model here.",
   "modelManager.defaultModel": "Default model",
   "modelManager.compatibleApi": "OpenAI-compatible API",
   "modelManager.configure": "Manage",
@@ -861,6 +861,9 @@ export default {
   "fixedLocal.downloadStage.embedding": "Downloading companion embedding model...",
   "fixedLocal.downloadStage.runtime": "Downloading runtime components...",
   "fixedLocal.downloadedAmount": "Downloaded {current} / {total} GB",
+  "fixedLocal.runtimePackage": "Runtime package",
+  "fixedLocal.cancelDownload": "Cancel download",
+  "fixedLocal.nonCancellableHint": "This step cannot be cancelled and will continue automatically.",
   "fixedLocal.filesReady": "Model and companion files are ready. Applying your selection.",
   "fixedLocal.downloading": "Downloading / preparing",
   "fixedLocal.cached": "Already available",
@@ -1031,6 +1034,7 @@ export default {
   "localModel.preparedHint":
     "The model is prepared. Select it as the default without an AI connection test.",
   "localModel.useModel": "Start using",
+  "localModel.inUse": "In use",
   "localModel.finish": "Done",
   "localModel.cancelSetup": "Cancel",
   "localModel.setupPending": "Local model setup is unfinished",
@@ -1078,6 +1082,16 @@ export default {
     "This Gateway does not support the required local-model setup capabilities.",
   "localModel.readOnly":
     "Configuration changes are locked. Check Gateway policy and Windows Node + MXC settings.",
+  "localModel.blocker.configChangeInProgress":
+    "Another model configuration change is in progress. Please wait.",
+  "localModel.blocker.mxcLocked":
+    "This Gateway configuration is locked while Windows Node + MXC mode is transitioning.",
+  "localModel.blocker.gatewayDisconnected":
+    "Gateway is not connected. Wait for it to reconnect before making changes.",
+  "localModel.blocker.managedGatewayRequired":
+    "Local model setup requires the Gateway managed by MicroClaw.",
+  "localModel.blocker.gatewayReadOnly":
+    "The Gateway does not allow plugin or model configuration changes.",
   "localModel.installUnavailable":
     "Official provider installation is unavailable for this deployment.",
   "localModel.runtimeTitle": "Local runtime",

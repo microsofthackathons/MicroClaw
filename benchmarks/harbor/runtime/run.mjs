@@ -69,15 +69,27 @@ if (missing.length) {
       if (failure) evidence.failure = failure;
       await save();
     };
-    const { executeGoals } = await import("./goals-desktop.mjs");
-    await executeGoals(
-      config,
-      process.env.MICROCLAW_BENCH_WORK,
-      checkpoint,
-      progress,
-      (page, name, facts) => visuals.capture(page, name, facts),
-      task,
-    );
+    if (task.family === "local-model") {
+      const { executeLocalModelLifecycle } = await import("./local-model-desktop.mjs");
+      await executeLocalModelLifecycle(
+        config,
+        process.env.MICROCLAW_BENCH_WORK,
+        checkpoint,
+        progress,
+        (page, name, facts) => visuals.capture(page, name, facts),
+        task,
+      );
+    } else {
+      const { executeGoals } = await import("./goals-desktop.mjs");
+      await executeGoals(
+        config,
+        process.env.MICROCLAW_BENCH_WORK,
+        checkpoint,
+        progress,
+        (page, name, facts) => visuals.capture(page, name, facts),
+        task,
+      );
+    }
     evidence.status = "COMPLETE";
   } catch (error) {
     const blocked = error instanceof ModelSetupError && evidence.checkpoints.length === 0;

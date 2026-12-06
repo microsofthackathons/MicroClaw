@@ -12,7 +12,8 @@
       aria-labelledby="local-model-title"
       @keydown.esc.stop.prevent="close"
     >
-      <div class="heading">
+      <h2 v-if="inline" id="local-model-title" class="sr-only">{{ t("localModel.title") }}</h2>
+      <div v-else class="heading">
         <h2 id="local-model-title">{{ t("localModel.title") }}</h2>
         <button
           class="close-button"
@@ -30,7 +31,7 @@
           <span aria-hidden="true">&times;</span>
         </button>
       </div>
-      <p class="subtitle">{{ t("localModel.subtitle") }}</p>
+      <p v-if="!inline" class="subtitle">{{ t("localModel.subtitle") }}</p>
       <p
         v-if="defaultAgentOverride"
         class="notice"
@@ -315,7 +316,11 @@ import { useLocalModelOperation } from "@/composables/use-local-model-operation"
 import LocalModelWizardStep from "./LocalModelWizardStep.vue";
 import LocalModelDownloadDialog from "./LocalModelDownloadDialog.vue";
 import LocalModelCatalog from "./LocalModelCatalog.vue";
-import { summarizeManagedDownload } from "@/utils/local-model-presentation";
+import {
+  hasOnlyTransientLocalModelBlockers,
+  localizeLocalModelBlocker,
+  summarizeManagedDownload,
+} from "@/utils/local-model-presentation";
 import type {
   LocalModelCandidate,
   LocalModelCapabilities,
@@ -378,6 +383,13 @@ let emittedReadyId = "";
 let activationObserved = false;
 let snapshotRevision = 0;
 let capabilitiesRevision = 0;
+let transientCapabilitiesTimer: number | undefined;
+function clearTransientCapabilitiesTimer() {
+  if (transientCapabilitiesTimer !== undefined) {
+    window.clearTimeout(transientCapabilitiesTimer);
+    transientCapabilitiesTimer = undefined;
+  }
+}
 const providerReady = computed(
   () =>
     capabilities.value?.plugin.installed &&
@@ -421,11 +433,15 @@ const catalogBlocked = computed(
 const capabilityReasons = computed(() => {
   const value = capabilities.value;
   if (!value) return [];
+  const transientOnly = hasOnlyTransientLocalModelBlockers(value.blockers);
+  const localizedBlockers = value.blockers.map((blocker) => localizeLocalModelBlocker(blocker, t));
   return [
-    ...value.blockers,
-    ...(!value.supported ? [t("localModel.unsupported")] : []),
-    ...(!value.mutable ? [t("localModel.readOnly")] : []),
-    ...(!providerReady.value && !canInstall.value ? [t("localModel.installUnavailable")] : []),
+    ...new Set([
+      ...localizedBlockers,
+      ...(!value.supported ? [t("localModel.unsupported")] : []),
+      ...(!value.mutable && !transientOnly ? [t("localModel.readOnly")] : []),
+      ...(!providerReady.value && !canInstall.value ? [t("localModel.installUnavailable")] : []),
+    ]),
   ];
 });
 const missingModels = computed(
@@ -540,6 +556,7 @@ async function loadHardware() {
   }
 }
 async function loadCapabilities() {
+  clearTransientCapabilitiesTimer();
   const revision = ++capabilitiesRevision;
   refreshing.value = true;
   statusError.value = "";
@@ -548,6 +565,12 @@ async function loadCapabilities() {
     if (disposed || revision !== capabilitiesRevision) return;
     if (!result.ok) throw new Error(result.error);
     capabilities.value = result.value;
+    if (!result.value.mutable && hasOnlyTransientLocalModelBlockers(result.value.blockers)) {
+      transientCapabilitiesTimer = window.setTimeout(() => {
+        transientCapabilitiesTimer = undefined;
+        if (!disposed) void loadCapabilities();
+      }, 1500);
+    }
   } catch (cause) {
     if (!disposed && revision === capabilitiesRevision) {
       capabilities.value = null;
@@ -684,6 +707,14 @@ watch(
   () => selectExactCandidate(true),
 );
 watch(
+  () => props.streaming,
+  (streaming, wasStreaming) => {
+    if (wasStreaming && !streaming && capabilities.value && !capabilities.value.mutable) {
+      void loadCapabilities();
+    }
+  },
+);
+watch(
   () => [operation.value?.id, operation.value?.phase],
   () => {
     if (fixedSelection.value) return;
@@ -712,6 +743,7 @@ onMounted(() => {
 });
 onUnmounted(() => {
   disposed = true;
+  clearTransientCapabilitiesTimer();
 });
 </script>
 
@@ -727,8 +759,20 @@ onUnmounted(() => {
   width: 100%;
   box-sizing: border-box;
   max-height: none;
+  padding: 12px 24px 20px;
   border-radius: 0;
   background: transparent;
+}
+.sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip: rect(0, 0, 0, 0);
+  white-space: nowrap;
+  border: 0;
 }
 .local-model-inline .heading h2 {
   font-size: 18px;

@@ -105,7 +105,7 @@ describe("LocalModelCatalog", () => {
     const wrapper = mount(LocalModelCatalog, {
       props: {
         catalog: catalog.map((model, index) =>
-          index === 0 ? { ...model, fileStatus: "present" as const } : model,
+          index === 0 || index === 2 ? { ...model, fileStatus: "present" as const } : model,
         ),
         hardware,
         currentModelRef: catalog[0].modelRef,
@@ -114,7 +114,11 @@ describe("LocalModelCatalog", () => {
     const current = wrapper.findAll(".model-row")[0];
     expect(current.text()).toContain("Current default");
     expect(current.text()).toContain("Downloaded");
-    expect(current.get("button").text()).toBe("Start using");
+    expect(current.get("button").text()).toBe("In use");
+    expect(current.get("button").attributes("disabled")).toBeDefined();
+    const otherDownloaded = wrapper.findAll(".model-row")[1];
+    expect(otherDownloaded.get("button").text()).toBe("Start using");
+    expect(otherDownloaded.get("button").attributes("disabled")).toBeUndefined();
     expect(wrapper.get('[data-testid="recommended-local-model"]').text()).not.toContain(
       "Current default",
     );

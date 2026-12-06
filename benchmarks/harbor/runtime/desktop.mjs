@@ -109,7 +109,7 @@ export async function waitForDesktopWindow(
 
 export async function createProfile(root, config, baseEnvironment = process.env, options = {}) {
   const task = options.task ?? getCase();
-  assert.equal(task.family, "goals");
+  assert.ok(["goals", "local-model"].includes(task.family));
   await fs.mkdir(root, { recursive: false });
   for (const name of [
     "home",
@@ -158,7 +158,11 @@ export async function createProfile(root, config, baseEnvironment = process.env,
   await fs.writeFile(path.join(root, "state/openclaw.json"), JSON.stringify(appConfig));
   await fs.writeFile(
     path.join(root, "userData/settings.json"),
-    JSON.stringify({ autoStart: false, minimizeToTray: false, language: "en-US" }),
+    JSON.stringify({
+      autoStart: false,
+      minimizeToTray: false,
+      language: task.language ?? "en-US",
+    }),
   );
   const marker = path.join(root, "profile.json");
   const markerToken = randomUUID();

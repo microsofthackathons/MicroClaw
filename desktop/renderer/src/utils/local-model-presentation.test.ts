@@ -1,6 +1,11 @@
 import { describe, expect, it } from "vitest";
 import type { LocalModelStep } from "../../../src/local-model-types";
-import { parseManagedDownloadProgress, summarizeManagedDownload } from "./local-model-presentation";
+import {
+  hasOnlyTransientLocalModelBlockers,
+  localizeLocalModelBlocker,
+  parseManagedDownloadProgress,
+  summarizeManagedDownload,
+} from "./local-model-presentation";
 
 const prompt = [
   "Runs on Gateway host desktop-host (win32/x64), using the CPU.",
@@ -38,13 +43,48 @@ describe("managed download progress presentation", () => {
     ).toBe("embedding");
   });
 
-  it("recognizes runtime progress and a zero-percent start", () => {
+  it("recognizes runtime progress including small 0.0/0.0 GB archives and percent-only lines", () => {
     expect(
       parseManagedDownloadProgress(
         "Downloading llama.cpp runtime... 0% (0.0/0.2 GB, 0 MB/s)",
         modelName,
       )?.stage,
     ).toBe("runtime");
+    expect(
+      parseManagedDownloadProgress(
+        "Downloading llama.cpp runtime… 56% (0.0/0.0 GB, 39 MB/s)",
+        modelName,
+      ),
+    ).toEqual({
+      stage: "runtime",
+      percent: 56,
+      speedMBps: 39,
+    });
+    expect(parseManagedDownloadProgress("Downloading llama.cpp runtime... 80%", modelName)).toEqual(
+      {
+        stage: "runtime",
+        percent: 80,
+      },
+    );
+  });
+
+  it("classifies transient blockers and localizes known backend blocker messages", () => {
+    expect(
+      hasOnlyTransientLocalModelBlockers([
+        "Wait for the active chat response before changing the model",
+      ]),
+    ).toBe(true);
+    expect(hasOnlyTransientLocalModelBlockers(["MXC config lock"])).toBe(false);
+    expect(hasOnlyTransientLocalModelBlockers([])).toBe(false);
+    expect(
+      localizeLocalModelBlocker(
+        "Wait for the active chat response before changing the model",
+        (key) => `tr:${key}`,
+      ),
+    ).toBe("tr:localModel.streaming");
+    expect(localizeLocalModelBlocker("Unknown upstream blocker", (key) => `tr:${key}`)).toBe(
+      "Unknown upstream blocker",
+    );
   });
 
   it.each([
