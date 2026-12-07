@@ -809,4 +809,30 @@ describe("ChatView image drops", () => {
     expect(wrapper.findAll(".chat-attachment__image")).toHaveLength(2);
     wrapper.unmount();
   });
+
+  it("anchors the new-messages indicator to the input container above the composer", async () => {
+    const { wrapper, store } = setup();
+    store.messages = [{ role: "assistant", content: "First reply" }];
+    await flushPromises();
+
+    const thread = wrapper.get(".chat-thread").element as HTMLDivElement;
+    Object.defineProperty(thread, "scrollHeight", { value: 1200, configurable: true });
+    Object.defineProperty(thread, "clientHeight", { value: 400, configurable: true });
+    thread.scrollTop = 100;
+
+    await wrapper.get(".chat-thread").trigger("wheel");
+    store.messages = [...store.messages, { role: "assistant", content: "Second reply" }];
+    await flushPromises();
+
+    const button = wrapper.find(".home-input-area > .chat-new-messages");
+    expect(button.exists()).toBe(true);
+    expect(wrapper.find(".home-input-box .chat-new-messages").exists()).toBe(false);
+
+    await button.trigger("click");
+    await flushPromises();
+
+    expect(thread.scrollTop).toBe(1200);
+    expect(wrapper.find(".chat-new-messages").exists()).toBe(false);
+    wrapper.unmount();
+  });
 });

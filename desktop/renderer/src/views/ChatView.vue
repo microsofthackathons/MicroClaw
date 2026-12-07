@@ -27,13 +27,17 @@
       </div>
     </template>
 
-    <!-- New messages indicator — positioned above input -->
-    <button v-if="hasMessages && showNewMessages" class="chat-new-messages" @click="scrollToBottom">
-      {{ t("chat.newMessages") }}
-    </button>
-
     <!-- Input area -->
     <div class="home-input-area">
+      <!-- New messages indicator — anchored above the composer regardless of input height -->
+      <button
+        v-if="hasMessages && showNewMessages"
+        class="chat-new-messages"
+        @click="scrollToBottom"
+      >
+        {{ t("chat.newMessages") }}
+      </button>
+
       <div
         class="home-input-box"
         :class="{ 'home-input-box--drop': dragDepth > 0 }"
@@ -723,7 +727,7 @@ function handleThreadClick(e: MouseEvent) {
   border-radius: 999px;
   cursor: pointer;
   position: absolute;
-  bottom: 100px;
+  bottom: calc(100% + 12px);
   left: 50%;
   transform: translateX(-50%);
   z-index: 10;
