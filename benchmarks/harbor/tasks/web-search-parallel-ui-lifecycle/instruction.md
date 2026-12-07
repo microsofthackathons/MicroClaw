@@ -1,0 +1,1 @@
+在全新隔离的中文（`zh-CN`）MicroClaw 桌面端环境中，通过「设置 → 模型 → 联网搜索」启用免 API Key 的 Parallel（`parallel-free`）联网搜索提供商：校验初始未配置状态、点击「启用搜索」观测 `@openclaw/parallel-plugin` 热装与激活进度、在新对话中完成 1 轮真实 `web_search` 联网检索并核对来源链接，最后回到设置页确认持久化与零报错。

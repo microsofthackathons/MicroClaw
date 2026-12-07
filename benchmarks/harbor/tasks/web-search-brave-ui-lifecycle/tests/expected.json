@@ -1,0 +1,17 @@
+{
+  "schema": 1,
+  "task": "web-search-brave-ui-lifecycle",
+  "language": "zh-CN",
+  "providerId": "brave",
+  "pluginId": "brave",
+  "requiresKey": true,
+  "requiredCheckpoints": [
+    "isolated",
+    "initial-clean",
+    "provider-configured",
+    "search-chat-verified",
+    "persistence-verified",
+    "ux-audit",
+    "cleanup"
+  ]
+}

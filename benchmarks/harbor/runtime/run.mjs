@@ -89,6 +89,16 @@ if (missing.length) {
         (page, name, facts) => visuals.capture(page, name, facts),
         task,
       );
+    } else if (task.family === "web-search") {
+      const { executeWebSearchLifecycle } = await import("./web-search-desktop.mjs");
+      await executeWebSearchLifecycle(
+        config,
+        process.env.MICROCLAW_BENCH_WORK,
+        checkpoint,
+        progress,
+        (page, name, facts) => visuals.capture(page, name, facts),
+        task,
+      );
     } else {
       const { executeGoals } = await import("./goals-desktop.mjs");
       await executeGoals(

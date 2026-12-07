@@ -10,7 +10,13 @@ const cipher = {
   unprotect: async (bytes) => Buffer.from(bytes.toString().slice("test-cipher:".length), "base64"),
 };
 test("Harbor protects declared model secrets and verifies protected configuration before replacing input", async () => {
-  assert.deepEqual(credentialPaths, ["model.apiKey", "qwen.apiKey", "minimax.apiKey"]);
+  assert.deepEqual(credentialPaths, [
+    "model.apiKey",
+    "qwen.apiKey",
+    "minimax.apiKey",
+    "brave.apiKey",
+    "tavily.apiKey",
+  ]);
   const root = await fs.mkdtemp(path.join(os.tmpdir(), "goals-model-secret-"));
   try {
     const file = path.join(root, "goals.json");

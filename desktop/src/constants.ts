@@ -125,6 +125,15 @@ export const WS_REQUEST_TIMEOUT_MS = 30_000;
 
 export const MODEL_APPLY_SETTLE_TIMEOUT_MS = 30_000;
 
+/**
+ * Budget for applying web search configuration via config.apply and settling
+ * the resulting revision (ms). Keyed providers (Brave/Tavily) update
+ * plugins.entries.<id>.config, which triggers OpenClaw's synchronous plugin
+ * reload during config.apply and can exceed 30s on Windows, matching the
+ * 300s lifecycle budget used by search-provider-plugin.ts.
+ */
+export const SEARCH_CONFIG_APPLY_TIMEOUT_MS = 300_000;
+
 /** Reserved throwaway session used to pre-warm the main agent. */
 export const AGENT_WARMUP_SESSION_KEY = "agent:main:__microclaw_warmup__";
 

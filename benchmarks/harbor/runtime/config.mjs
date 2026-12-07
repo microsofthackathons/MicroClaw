@@ -18,7 +18,7 @@ export function configTemplate() {
   return {
     schema: 1,
     instructions:
-      "Configure a packaged MicroClaw build with Goals and a test model (and qwen.apiKey / minimax.apiKey when running cloud-model lifecycle tasks). Run check after entering credentials to protect them with Windows DPAPI. Keep this file outside the repository.",
+      "Configure a packaged MicroClaw build with Goals and a test model (plus qwen.apiKey / minimax.apiKey for cloud-model tasks and brave.apiKey / tavily.apiKey for keyed web-search tasks). Run check after entering credentials to protect them with Windows DPAPI. Keep this file outside the repository.",
     appPath: path.join(repoRoot, "desktop/release/win-unpacked/MicroClawDesktop.exe"),
     ...Object.assign({}, ...Object.values(cases).map((task) => task.configDefaults ?? {})),
     model: { provider: "openai-compatible", baseUrl: "", id: "", apiKey: "" },

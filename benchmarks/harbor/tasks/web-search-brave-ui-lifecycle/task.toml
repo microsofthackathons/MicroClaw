@@ -1,0 +1,21 @@
+schema_version = "1.4"
+
+[task]
+name = "microclaw/web-search-brave-ui-lifecycle"
+description = "Configure the Brave web search provider via UI in zh-CN with a DPAPI-protected BSA API key, verify plugin hot-installation, execute a real web_search chat turn with grounded URL output, and confirm persistence with zero errors."
+keywords = ["microclaw", "web-search", "brave", "plugin", "zh-CN", "windows"]
+
+[metadata]
+execution = "scripted-ui"
+status = "provider-api-key-required"
+
+[agent]
+timeout_sec = 900
+
+[verifier]
+timeout_sec = 30
+environment_mode = "shared"
+
+[environment]
+os = "windows"
+network_mode = "public"

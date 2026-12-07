@@ -1,0 +1,17 @@
+{
+  "schema": 1,
+  "task": "web-search-parallel-ui-lifecycle",
+  "language": "zh-CN",
+  "providerId": "parallel-free",
+  "pluginId": "parallel",
+  "requiresKey": false,
+  "requiredCheckpoints": [
+    "isolated",
+    "initial-clean",
+    "provider-configured",
+    "search-chat-verified",
+    "persistence-verified",
+    "ux-audit",
+    "cleanup"
+  ]
+}

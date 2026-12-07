@@ -1938,9 +1938,7 @@ const searchAutosave = createSearchAutosave({
   },
   failed(error) {
     searchSaveStatus.value = "error";
-    ElMessage.error(
-      t("settings.saveFailed", { error: error instanceof Error ? error.message : String(error) }),
-    );
+    ElMessage.error(t("settings.saveFailed", { error: formatModelError(error, t) }));
   },
 });
 watch(

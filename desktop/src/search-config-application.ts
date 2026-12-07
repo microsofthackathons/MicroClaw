@@ -1,5 +1,5 @@
 import { isDeepStrictEqual } from "node:util";
-import { MODEL_APPLY_SETTLE_TIMEOUT_MS } from "./constants";
+import { SEARCH_CONFIG_APPLY_TIMEOUT_MS } from "./constants";
 import { removeGatewayAddedMigrationMarkers } from "./gateway-config-migrations";
 import { assertModelConfigUnchanged } from "./model-setup";
 import {
@@ -200,7 +200,7 @@ export async function applySearchConfig(
           raw: JSON.stringify(target),
           note: "Web search settings",
         },
-        MODEL_APPLY_SETTLE_TIMEOUT_MS,
+        SEARCH_CONFIG_APPLY_TIMEOUT_MS,
       ),
     );
     assertCurrent();
@@ -211,7 +211,7 @@ export async function applySearchConfig(
         .requiresRestart === true
     )
       throw new Error("The Gateway reported that web search settings require a restart");
-    const deadline = Date.now() + MODEL_APPLY_SETTLE_TIMEOUT_MS;
+    const deadline = Date.now() + SEARCH_CONFIG_APPLY_TIMEOUT_MS;
     while (true) {
       const applied = await snapshot();
       if (applied.hash !== result.hash)

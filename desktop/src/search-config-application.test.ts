@@ -1,4 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
+import { SEARCH_CONFIG_APPLY_TIMEOUT_MS } from "./constants";
 import { applySearchConfig } from "./search-config-application";
 import { applyWindowsNodeCommandPolicy } from "./windows-node-mxc";
 
@@ -203,6 +204,11 @@ describe("applying web search settings", () => {
         expectedPluginId: id,
       },
       300_000,
+    );
+    expect(test.gateway.request).toHaveBeenCalledWith(
+      "config.apply",
+      expect.objectContaining({ note: "Web search settings" }),
+      SEARCH_CONFIG_APPLY_TIMEOUT_MS,
     );
     expect(test.current()).toMatchObject({
       plugins: { entries: { [id]: { enabled: true } } },
