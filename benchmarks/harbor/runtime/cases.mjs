@@ -6,6 +6,7 @@ import minimaxModelLifecycle from "../tasks/minimax-model-ui-lifecycle/case.mjs"
 import webSearchParallelLifecycle from "../tasks/web-search-parallel-ui-lifecycle/case.mjs";
 import webSearchBraveLifecycle from "../tasks/web-search-brave-ui-lifecycle/case.mjs";
 import webSearchTavilyLifecycle from "../tasks/web-search-tavily-ui-lifecycle/case.mjs";
+import settingsUiSmoke from "../tasks/settings-ui-smoke/case.mjs";
 export const defaultTask = lifecycle.id;
 export const cases = Object.freeze({
   [lifecycle.id]: lifecycle,
@@ -16,6 +17,7 @@ export const cases = Object.freeze({
   [webSearchParallelLifecycle.id]: webSearchParallelLifecycle,
   [webSearchBraveLifecycle.id]: webSearchBraveLifecycle,
   [webSearchTavilyLifecycle.id]: webSearchTavilyLifecycle,
+  [settingsUiSmoke.id]: settingsUiSmoke,
 });
 export function getCase(id = defaultTask) {
   if (!Object.hasOwn(cases, id)) throw new Error("Unknown Harbor task");

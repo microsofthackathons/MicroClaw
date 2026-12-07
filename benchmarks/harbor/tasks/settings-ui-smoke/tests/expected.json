@@ -1,0 +1,14 @@
+{
+  "schema": 1,
+  "task": "settings-ui-smoke",
+  "language": "zh-CN",
+  "requiredCheckpoints": [
+    "isolated",
+    "general-verified",
+    "usage-verified",
+    "privacy-verified",
+    "about-verified",
+    "ux-audit",
+    "cleanup"
+  ]
+}
