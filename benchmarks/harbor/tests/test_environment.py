@@ -21,6 +21,9 @@ class ContractTests(unittest.TestCase):
             "local-model-ui-lifecycle",
             "qwen-model-ui-lifecycle",
             "minimax-model-ui-lifecycle",
+            "web-search-parallel-ui-lifecycle",
+            "web-search-brave-ui-lifecycle",
+            "web-search-tavily-ui-lifecycle",
         ):
             adapter.environment_dir = ROOT / "tasks" / name / "environment"
             self.assertEqual(adapter._task_name(), name)
@@ -35,6 +38,9 @@ class ContractTests(unittest.TestCase):
             "local-model-ui-lifecycle",
             "qwen-model-ui-lifecycle",
             "minimax-model-ui-lifecycle",
+            "web-search-parallel-ui-lifecycle",
+            "web-search-brave-ui-lifecycle",
+            "web-search-tavily-ui-lifecycle",
         ):
             with self.subTest(task=name):
                 task = Task(ROOT / "tasks" / name)

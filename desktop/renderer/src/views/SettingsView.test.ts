@@ -2702,10 +2702,13 @@ describe("SettingsView search autosave events", () => {
   it("stops the elapsed timer and subscription on failure", async () => {
     const wrapper = await mountSearch();
     vi.useFakeTimers();
-    write.mockRejectedValueOnce(new Error("installation failed"));
+    write.mockRejectedValueOnce(
+      new Error("Error invoking remote method 'config:write': Error: installation failed"),
+    );
     await key(wrapper).trigger("blur");
     await flushPromises();
     expect(status(wrapper).text()).toBe("Failed to save");
+    expect(toast).toHaveBeenCalledWith("Save failed: installation failed");
     expect(unsubscribeProgress).toHaveBeenCalledOnce();
     expect(vi.getTimerCount()).toBe(0);
   });

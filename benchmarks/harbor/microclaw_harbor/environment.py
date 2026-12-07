@@ -55,6 +55,9 @@ class WindowsDesktop(BaseEnvironment):
                 "local-model-ui-lifecycle",
                 "qwen-model-ui-lifecycle",
                 "minimax-model-ui-lifecycle",
+                "web-search-parallel-ui-lifecycle",
+                "web-search-brave-ui-lifecycle",
+                "web-search-tavily-ui-lifecycle",
             }
             or not (definition / "desktop.json").is_file()
         ):

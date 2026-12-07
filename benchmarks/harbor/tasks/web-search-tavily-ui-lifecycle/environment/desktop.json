@@ -1,0 +1,6 @@
+{
+  "adapter": "microclaw_harbor.environment:WindowsDesktop",
+  "isolation": "disposable-application-profile",
+  "requires": ["interactive-windows", "packaged-microclaw", "node", "playwright"],
+  "securitySandbox": false
+}
