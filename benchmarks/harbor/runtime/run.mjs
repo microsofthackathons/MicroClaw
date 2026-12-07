@@ -99,6 +99,16 @@ if (missing.length) {
         (page, name, facts) => visuals.capture(page, name, facts),
         task,
       );
+    } else if (task.family === "settings-smoke") {
+      const { executeSettingsUiSmoke } = await import("./settings-smoke-desktop.mjs");
+      await executeSettingsUiSmoke(
+        config,
+        process.env.MICROCLAW_BENCH_WORK,
+        checkpoint,
+        progress,
+        (page, name, facts) => visuals.capture(page, name, facts),
+        task,
+      );
     } else {
       const { executeGoals } = await import("./goals-desktop.mjs");
       await executeGoals(

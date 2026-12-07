@@ -58,6 +58,7 @@ class WindowsDesktop(BaseEnvironment):
                 "web-search-parallel-ui-lifecycle",
                 "web-search-brave-ui-lifecycle",
                 "web-search-tavily-ui-lifecycle",
+                "settings-ui-smoke",
             }
             or not (definition / "desktop.json").is_file()
         ):

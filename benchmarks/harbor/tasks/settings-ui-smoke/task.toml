@@ -1,0 +1,21 @@
+schema_version = "1.4"
+
+[task]
+name = "microclaw/settings-ui-smoke"
+description = "Smoke-test the lightweight Settings sections (General, Usage, Privacy, About) in zh-CN: theme/tray persistence, usage load & refresh, privacy basic/strict PII controls, packaged About build-info version & clipboard copy, legal links, and zero-error/layout gates."
+keywords = ["microclaw", "settings", "general", "usage", "privacy", "about", "zh-CN", "windows"]
+
+[metadata]
+execution = "scripted-ui"
+status = "ui-only-supported"
+
+[agent]
+timeout_sec = 600
+
+[verifier]
+timeout_sec = 30
+environment_mode = "shared"
+
+[environment]
+os = "windows"
+network_mode = "public"

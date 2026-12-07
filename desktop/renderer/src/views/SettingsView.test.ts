@@ -2993,3 +2993,181 @@ describe("SettingsView About version", () => {
     dirtyWrapper.unmount();
   });
 });
+
+describe("SettingsView About update checker", () => {
+  const ButtonStub = {
+    name: "AboutButtonStub",
+    props: {
+      loading: { type: Boolean, default: false },
+      disabled: { type: Boolean, default: false },
+    },
+    emits: ["click"],
+    template:
+      '<button type="button" :disabled="loading || disabled" :data-loading="String(loading)" @click="$emit(\'click\', $event)"><slot /></button>',
+  };
+
+  function deferred<T>() {
+    let resolve!: (value: T) => void;
+    let reject!: (error: Error) => void;
+    const promise = new Promise<T>((res, rej) => {
+      resolve = res;
+      reject = rej;
+    });
+    return { promise, resolve, reject };
+  }
+
+  let successToast: ReturnType<typeof vi.spyOn>;
+  let errorToast: ReturnType<typeof vi.spyOn>;
+
+  beforeEach(() => {
+    routeState.section = "about";
+    setLocale("zh-CN");
+    successToast = vi.spyOn(ElMessage, "success").mockImplementation(() => ({}) as never);
+    errorToast = vi.spyOn(ElMessage, "error").mockImplementation(() => ({}) as never);
+  });
+
+  afterEach(() => {
+    successToast.mockRestore();
+    errorToast.mockRestore();
+  });
+
+  it("shows loading state while checking and renders up-to-date card without download button", async () => {
+    const pending = deferred<Awaited<ReturnType<OpenClawAPI["updates"]["check"]>>>();
+    const check = vi.fn(() => pending.promise);
+    window.openclaw = {
+      ...createBrowserOpenClawMock(),
+      updates: { check },
+    } as unknown as OpenClawAPI;
+
+    const wrapper = shallowMount(SettingsView, {
+      global: { plugins: [createPinia()], stubs: { "el-button": ButtonStub } },
+    });
+    await flushPromises();
+
+    const btn = wrapper.get(".update-check-btn");
+    expect(btn.text()).toBe(t("settings.checkForUpdates"));
+    expect(btn.attributes("data-loading")).toBe("false");
+
+    await btn.trigger("click");
+    expect(check).toHaveBeenCalledOnce();
+    expect(btn.attributes("data-loading")).toBe("true");
+    expect(btn.text()).toBe(t("settings.updateChecking"));
+
+    pending.resolve({ status: "up-to-date", currentVersion: "1.0.2", latestVersion: "1.0.2" });
+    await flushPromises();
+
+    expect(btn.attributes("data-loading")).toBe("false");
+    expect(wrapper.find(".update-card-up-to-date").exists()).toBe(true);
+    expect(wrapper.get(".update-title").text()).toBe(t("settings.updateUpToDate"));
+    expect(wrapper.get(".update-detail").text()).toContain("1.0.2");
+    expect(wrapper.find(".update-download-btn").exists()).toBe(false);
+    expect(successToast).toHaveBeenCalledWith(t("settings.updateUpToDate"));
+    expect(errorToast).not.toHaveBeenCalled();
+    wrapper.unmount();
+  });
+
+  it("renders update-available card with release notes and opens the download URL", async () => {
+    const openExternal = vi.fn().mockResolvedValue(undefined);
+    const mock = createBrowserOpenClawMock();
+    window.openclaw = {
+      ...mock,
+      shell: { ...mock.shell, openExternal },
+      updates: {
+        check: vi.fn().mockResolvedValue({
+          status: "update-available",
+          currentVersion: "1.0.2",
+          latestVersion: "1.1.0",
+          downloadUrl: "https://microclaw.microsoft.com/releases/MicroClawSetup-1.1.0.exe",
+          releaseNotes: ["修复联网搜索热重载超时", "新增关于页测试覆盖"],
+        }),
+      },
+    } as unknown as OpenClawAPI;
+
+    const wrapper = shallowMount(SettingsView, {
+      global: { plugins: [createPinia()], stubs: { "el-button": ButtonStub } },
+    });
+    await flushPromises();
+
+    await wrapper.get(".update-check-btn").trigger("click");
+    await flushPromises();
+
+    expect(wrapper.find(".update-card-update-available").exists()).toBe(true);
+    expect(wrapper.get(".update-title").text()).toContain("1.1.0");
+    expect(wrapper.get(".update-detail").text()).toContain("1.0.2");
+    expect(wrapper.get(".update-detail").text()).toContain("1.1.0");
+    expect(wrapper.findAll(".update-notes li").map((el) => el.text())).toEqual([
+      "修复联网搜索热重载超时",
+      "新增关于页测试覆盖",
+    ]);
+    expect(successToast).toHaveBeenCalledWith(t("settings.updateAvailableToast"));
+
+    await wrapper.get(".update-download-btn").trigger("click");
+    expect(openExternal).toHaveBeenCalledExactlyOnceWith(
+      "https://microclaw.microsoft.com/releases/MicroClawSetup-1.1.0.exe",
+    );
+    wrapper.unmount();
+  });
+
+  it("renders managed-by-store status card", async () => {
+    window.openclaw = {
+      ...createBrowserOpenClawMock(),
+      updates: {
+        check: vi.fn().mockResolvedValue({
+          status: "managed-by-store",
+          currentVersion: "1.0.2",
+        }),
+      },
+    } as unknown as OpenClawAPI;
+
+    const wrapper = shallowMount(SettingsView, {
+      global: { plugins: [createPinia()], stubs: { "el-button": ButtonStub } },
+    });
+    await flushPromises();
+
+    await wrapper.get(".update-check-btn").trigger("click");
+    await flushPromises();
+
+    expect(wrapper.find(".update-card-managed-by-store").exists()).toBe(true);
+    expect(wrapper.get(".update-title").text()).toBe(t("settings.updateManagedByStore"));
+    expect(wrapper.find(".update-download-btn").exists()).toBe(false);
+    expect(successToast).toHaveBeenCalledWith(t("settings.updateManagedByStore"));
+    wrapper.unmount();
+  });
+
+  it("renders error card and resets loading state on error status or IPC rejection", async () => {
+    const check = vi
+      .fn()
+      .mockResolvedValueOnce({
+        status: "error",
+        currentVersion: "1.0.2",
+        message: "Update manifest request failed with HTTP 403",
+      })
+      .mockRejectedValueOnce(new Error("Network offline"));
+    window.openclaw = {
+      ...createBrowserOpenClawMock(),
+      updates: { check },
+    } as unknown as OpenClawAPI;
+
+    const wrapper = shallowMount(SettingsView, {
+      global: { plugins: [createPinia()], stubs: { "el-button": ButtonStub } },
+    });
+    await flushPromises();
+
+    await wrapper.get(".update-check-btn").trigger("click");
+    await flushPromises();
+    expect(wrapper.find(".update-card-error").exists()).toBe(true);
+    expect(wrapper.get(".update-detail").text()).toBe(
+      "Update manifest request failed with HTTP 403",
+    );
+    expect(wrapper.get(".update-check-btn").attributes("data-loading")).toBe("false");
+    expect(errorToast).toHaveBeenCalledTimes(1);
+
+    await wrapper.get(".update-check-btn").trigger("click");
+    await flushPromises();
+    expect(wrapper.find(".update-card-error").exists()).toBe(true);
+    expect(wrapper.get(".update-detail").text()).toBe("Network offline");
+    expect(wrapper.get(".update-check-btn").attributes("data-loading")).toBe("false");
+    expect(errorToast).toHaveBeenCalledTimes(2);
+    wrapper.unmount();
+  });
+});

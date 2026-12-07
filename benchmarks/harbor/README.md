@@ -12,6 +12,7 @@ This standalone suite contains only two Goals tasks. Harbor 0.25.0 runs a fixed 
 | `web-search-parallel-ui-lifecycle` | Clean-user `zh-CN` keyless Parallel (`parallel-free`) web search setup, `@openclaw/parallel-plugin` hot-install progress, 1 real `web_search` chat turn with grounded URL proof, settings persistence, and zero-error/UX gate. |
 | `web-search-brave-ui-lifecycle` | Clean-user `zh-CN` Brave web search setup (`brave.apiKey` DPAPI-protected, masked in screenshots), `@openclaw/brave-plugin` hot-install progress, 1 real `web_search` chat turn with grounded URL proof, settings persistence, and zero-error/UX gate. |
 | `web-search-tavily-ui-lifecycle` | Clean-user `zh-CN` Tavily web search setup (`tavily.apiKey` DPAPI-protected, masked in screenshots), `@openclaw/tavily-plugin` hot-install progress, 1 real `web_search` chat turn with grounded URL proof, settings persistence, and zero-error/UX gate. |
+| `settings-ui-smoke` | Clean-user `zh-CN` lightweight Settings smoke (`uiOnly: true`, zero tokens): General (gateway status, dark/light theme & tray persistence without touching autoStart), Usage (load & refresh), Privacy (basic/strict PII controls round-trip), About (packaged `build-info.json` version & commit, clipboard copy, update CTA, copyright & legal links), and zero-error/layout gates. |
 
 The suite requires only a packaged Goals build and model credentials. Shared support handles disposable profiles, credential protection, UI evidence and standard Harbor reward files. The Windows adapter is not a security sandbox.
 
