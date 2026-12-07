@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { LocalModelStep } from "../../../src/local-model-types";
 import {
+  formatModelError,
   hasOnlyTransientLocalModelBlockers,
   localizeLocalModelBlocker,
   parseManagedDownloadProgress,
@@ -85,6 +86,22 @@ describe("managed download progress presentation", () => {
     expect(localizeLocalModelBlocker("Unknown upstream blocker", (key) => `tr:${key}`)).toBe(
       "Unknown upstream blocker",
     );
+    expect(
+      formatModelError(
+        new Error(
+          "Error invoking remote method 'model:apply-config': Error: Wait for the active chat response before changing Gateway configuration",
+        ),
+        (key) => `tr:${key}`,
+      ),
+    ).toBe("tr:localModel.streaming");
+    expect(
+      formatModelError(
+        new Error(
+          "Error invoking remote method 'model:apply-config': Error: Configuration changed",
+        ),
+        (key) => `tr:${key}`,
+      ),
+    ).toBe("Configuration changed");
   });
 
   it.each([

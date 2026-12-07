@@ -549,6 +549,7 @@ let gatewayPort = 0;
 let gatewayToken = "";
 let applicationServicesStartPromise: Promise<void> | null = null;
 const activeModelSessions = new Set<string>();
+const activeBackgroundTitleOperations = new Set<Promise<unknown>>();
 let modelConfigurationMutationInProgress = false;
 let gatewayConfigMutationGeneration = 0;
 let commandConsentUpdating = false;
@@ -659,6 +660,14 @@ const sessionModelService = new SessionModelService({
     }
   },
 });
+async function cancelBackgroundTitleOperations(): Promise<void> {
+  const pending = [...activeBackgroundTitleOperations];
+  await gwClient?.cancelSessionTitleGenerations();
+  if (pending.length > 0) {
+    await Promise.allSettled(pending);
+  }
+}
+
 async function withModelConfigurationMutation<T>(operation: () => Promise<T>): Promise<T> {
   localModelService.assertIdle();
   sessionModelService.assertIdle();
@@ -669,6 +678,7 @@ async function withModelConfigurationMutation<T>(operation: () => Promise<T>): P
   modelConfigurationMutationInProgress = true;
   gatewayConfigMutationGeneration += 1;
   try {
+    await cancelBackgroundTitleOperations();
     return await operation();
   } finally {
     gatewayConfigMutationGeneration += 1;
@@ -8510,15 +8520,28 @@ function registerIpcHandlers(): void {
 
   ipcMain.handle("chat:generate-session-title", async (_event, params: { sessionKey: string }) => {
     if (!gwClient?.connected) throw new Error("Gateway not connected");
+    if (
+      modelConfigurationMutationInProgress ||
+      localModelService.busy ||
+      sessionModelService.busy
+    ) {
+      return null;
+    }
     sessionModelService.assertChatAllowed();
     const client = gwClient;
-    return withInternalModelChat(
+    const titleOp = withInternalModelChat(
       (modelRef) =>
         shouldSkipSessionTitleGeneration(modelRef)
           ? Promise.resolve(null)
           : client.generateSessionTitle(params.sessionKey),
       params.sessionKey,
     );
+    activeBackgroundTitleOperations.add(titleOp);
+    try {
+      return await titleOp;
+    } finally {
+      activeBackgroundTitleOperations.delete(titleOp);
+    }
   });
 
   ipcMain.handle("chat:abort", async (_event, params: { sessionKey: string }) => {
@@ -9184,8 +9207,8 @@ function registerIpcHandlers(): void {
 
   ipcMain.handle("model:github-copilot:prepare", async () => {
     assertGitHubCopilotEnabled(internalFeatures.githubCopilot);
-    assertWindowsNodeMxcConfigurationMutable();
     return withModelConfigurationMutation(async () => {
+      assertWindowsNodeMxcConfigurationMutable();
       const config = readConfig();
       if (!config || typeof config !== "object" || Array.isArray(config)) {
         throw new Error("OpenClaw configuration is unavailable");

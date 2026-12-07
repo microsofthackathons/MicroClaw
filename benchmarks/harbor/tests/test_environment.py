@@ -19,6 +19,8 @@ class ContractTests(unittest.TestCase):
             "goals-chat-lifecycle",
             "goals-agent-isolation",
             "local-model-ui-lifecycle",
+            "qwen-model-ui-lifecycle",
+            "minimax-model-ui-lifecycle",
         ):
             adapter.environment_dir = ROOT / "tasks" / name / "environment"
             self.assertEqual(adapter._task_name(), name)
@@ -31,6 +33,8 @@ class ContractTests(unittest.TestCase):
             "goals-chat-lifecycle",
             "goals-agent-isolation",
             "local-model-ui-lifecycle",
+            "qwen-model-ui-lifecycle",
+            "minimax-model-ui-lifecycle",
         ):
             with self.subTest(task=name):
                 task = Task(ROOT / "tasks" / name)

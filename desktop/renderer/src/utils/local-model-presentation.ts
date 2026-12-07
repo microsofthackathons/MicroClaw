@@ -54,6 +54,7 @@ export function parseManagedDownloadProgress(
 
 const TRANSIENT_BLOCKER_KEYS: Record<string, string> = {
   "Wait for the active chat response before changing the model": "localModel.streaming",
+  "Wait for the active chat response before changing Gateway configuration": "localModel.streaming",
   "A model configuration change is in progress": "localModel.blocker.configChangeInProgress",
 };
 
@@ -82,6 +83,14 @@ export function localizeLocalModelBlocker(
 ): string {
   const key = KNOWN_BLOCKER_KEYS[blocker];
   return key ? translate(key) : blocker;
+}
+
+const ELECTRON_IPC_ERROR_PREFIX = /^Error invoking remote method '[^']+':\s*(?:Error:\s*)?/i;
+
+export function formatModelError(error: unknown, translate: (key: string) => string): string {
+  const raw = error instanceof Error ? error.message : String(error);
+  const cleaned = raw.replace(ELECTRON_IPC_ERROR_PREFIX, "").trim();
+  return localizeLocalModelBlocker(cleaned, translate);
 }
 
 export interface ManagedDownloadSummary {

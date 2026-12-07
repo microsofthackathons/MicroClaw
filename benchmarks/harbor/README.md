@@ -7,6 +7,8 @@ This standalone suite contains only two Goals tasks. Harbor 0.25.0 runs a fixed 
 | `goals-chat-lifecycle` (G01) | Create, list, rename, complete and delete the same Todo through natural-language chat. |
 | `goals-agent-isolation` (G03) | A new conversation of the same agent sees its Todo; another agent sees only its own and cannot modify the foreign ID. |
 | `local-model-ui-lifecycle` | Clean-user `zh-CN` cold install of `llama-cpp/qwen3.5-4b-q4_k_m`, 2-turn real local inference, connection removal, strict zero-error gate, and automated install-modal UX telemetry (supports `uiOnly: true` without cloud model credentials). |
+| `qwen-model-ui-lifecycle` | Clean-user `zh-CN` Qwen (DashScope) provider setup (`qwen.apiKey` DPAPI-protected), live `/models` discovery, lowest-cost `qwen3.8-flash` default switch, 1 ultra-short chat turn, connection removal, and zero-error/UX gate (supports `uiOnly: true`). |
+| `minimax-model-ui-lifecycle` | Clean-user `zh-CN` MiniMax provider setup (`minimax.apiKey` DPAPI-protected), live `/models` discovery, lowest-cost `MiniMax-M3.1-Flash` default switch, 1 ultra-short chat turn, connection removal, and zero-error/UX gate (supports `uiOnly: true`). |
 
 The suite requires only a packaged Goals build and model credentials. Shared support handles disposable profiles, credential protection, UI evidence and standard Harbor reward files. The Windows adapter is not a security sandbox.
 

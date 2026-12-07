@@ -276,6 +276,7 @@ export class GatewayClient {
   private agentWarmupAbortPromise: Promise<void> | null = null;
   private sessionTitleWaiters = new Map<string, SessionTitleWaiter>();
   private sessionTitlePromises = new Map<string, Promise<string | null>>();
+  private sessionTitleGenerationEpoch = 0;
   private sessionObserver = new GatewaySessionObserver((method, params) =>
     this.request(method, params),
   );
@@ -553,8 +554,56 @@ export class GatewayClient {
     return operation;
   }
 
+  /** Cancel any best-effort background session-title runs so model changes are not blocked. */
+  async cancelSessionTitleGenerations(): Promise<void> {
+    this.sessionTitleGenerationEpoch = (this.sessionTitleGenerationEpoch ?? 0) + 1;
+    const activeTitleKeys = [...this.sessionTitleWaiters.keys()];
+    for (const waiter of this.sessionTitleWaiters.values()) {
+      waiter.resolve("");
+    }
+    this.sessionTitleWaiters.clear();
+    for (const titleKey of activeTitleKeys) {
+      void this.abortChat(titleKey).catch(() => {});
+    }
+    const pending = [...this.sessionTitlePromises.values()];
+    if (pending.length > 0) {
+      await Promise.allSettled(pending);
+    }
+  }
+
+  private async cleanupTitleSession(
+    titleSessionKey: string,
+    backgroundOnly: boolean,
+  ): Promise<void> {
+    const attemptDelete = async () => {
+      try {
+        await this.request("sessions.delete", {
+          key: titleSessionKey,
+          deleteTranscript: true,
+        });
+      } catch (error) {
+        if (/still active/i.test(String(error))) {
+          const retry = setTimeout(() => {
+            void this.request("sessions.delete", {
+              key: titleSessionKey,
+              deleteTranscript: true,
+            }).catch(() => {});
+          }, 500);
+          retry.unref?.();
+        }
+      }
+    };
+    if (backgroundOnly) {
+      void attemptDelete();
+      return;
+    }
+    await attemptDelete();
+  }
+
   private async runSessionTitleGeneration(sessionKey: string): Promise<string | null> {
+    const epoch = this.sessionTitleGenerationEpoch ?? 0;
     const history = await this.loadHistory(sessionKey);
+    if ((this.sessionTitleGenerationEpoch ?? 0) !== epoch) return null;
     const prompt = buildSessionTitlePrompt(history.messages ?? []);
     if (!prompt) return null;
 
@@ -569,22 +618,21 @@ export class GatewayClient {
           SESSION_TITLE_TIMEOUT_MS,
         );
       });
-      await this.sendChat(titleSessionKey, prompt);
-      const normalizedTitle = normalizeSessionTitle(await title);
+      // Observe both promises immediately: shutdown can reject the title waiter
+      // before chat.send acknowledges, and neither rejection may go unhandled.
+      const [, titleText] = await Promise.all([this.sendChat(titleSessionKey, prompt), title]);
+      if ((this.sessionTitleGenerationEpoch ?? 0) !== epoch) return null;
+      const normalizedTitle = normalizeSessionTitle(titleText);
       if (!normalizedTitle) return null;
       await this.request("sessions.patch", { key: sessionKey, label: normalizedTitle });
       return normalizedTitle;
     } finally {
       if (timeoutHandle) clearTimeout(timeoutHandle);
       this.sessionTitleWaiters.delete(titleSessionKey);
-      try {
-        await this.request("sessions.delete", {
-          key: titleSessionKey,
-          deleteTranscript: true,
-        });
-      } catch {
-        // Title generation must not fail because cleanup raced with the Gateway.
-      }
+      await this.cleanupTitleSession(
+        titleSessionKey,
+        (this.sessionTitleGenerationEpoch ?? 0) !== epoch,
+      );
     }
   }
 
