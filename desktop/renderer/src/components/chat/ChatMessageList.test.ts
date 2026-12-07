@@ -320,4 +320,29 @@ describe("chat waiting feedback", () => {
     expect(wrapper.find(".chat-waiting-gif").exists()).toBe(false);
     wrapper.unmount();
   });
+
+  it("renders assistant markdown tables in a scroll wrapper with pipe-containing link URLs intact", () => {
+    const pinia = createPinia();
+    const store = useChatStore(pinia);
+    store.messages = [
+      {
+        role: "assistant",
+        content: [
+          "| 门店 | 携程直达 |",
+          "| --- | --- |",
+          "| 莫干山开元森泊 | [查看](https://m.ctrip.com/webapp/hotels/detail?hotelid=43844242&pricemode=80|1) |",
+        ].join("\n"),
+      },
+    ];
+    const wrapper = shallowMount(ChatMessageList, { global: { plugins: [pinia] } });
+    const tableWrap = wrapper.find(".chat-bubble.assistant .chat-text .markdown-table-wrap");
+    expect(tableWrap.exists()).toBe(true);
+    const link = tableWrap.find("table tbody td:last-child a");
+    expect(link.exists()).toBe(true);
+    expect(link.text()).toBe("查看");
+    expect(link.attributes("href")).toBe(
+      "https://m.ctrip.com/webapp/hotels/detail?hotelid=43844242&pricemode=80%7C1",
+    );
+    wrapper.unmount();
+  });
 });

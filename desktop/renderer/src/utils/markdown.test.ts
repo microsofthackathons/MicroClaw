@@ -127,11 +127,82 @@ describe("renderMarkdown", () => {
         "<details><summary>Details</summary><p>More text</p></details>",
     );
 
+    expect(container.querySelector(".markdown-table-wrap > table")).not.toBeNull();
     expect(container.querySelector("th")?.textContent).toBe("Name");
     expect(container.querySelector("td strong")?.textContent).toBe("safe");
     expect(container.querySelector("td code")?.textContent).toBe("value");
     expect(container.querySelector("details summary")?.textContent).toBe("Details");
     expect(container.querySelector("details p")?.textContent).toBe("More text");
+  });
+
+  it("wraps only outermost sanitized tables and still strips untrusted div elements", () => {
+    const container = document.createElement("div");
+    container.innerHTML = renderMarkdown(
+      '<div class="markdown-table-wrap">raw</div>\n\n' +
+        "<table><tbody><tr><td><table><tbody><tr><td>nested</td></tr></tbody></table></td></tr></tbody></table>",
+    );
+
+    expect(container.querySelectorAll(".markdown-table-wrap")).toHaveLength(1);
+    expect(container.querySelector(".markdown-table-wrap")?.textContent).toContain("nested");
+    expect(container.querySelectorAll("div")).toHaveLength(1);
+  });
+
+  it("preserves HTTP(S) links containing unescaped pipes inside GFM table cells", () => {
+    const container = document.createElement("div");
+    container.innerHTML = renderMarkdown(
+      [
+        "| 门店 | 2晚起步价 | 特点 | 携程直达 |",
+        "| --- | --- | --- | --- |",
+        "| 莫干山开元森泊 | 约 ¥1,998 起 | 恒温水乐园 | [查看](https://m.ctrip.com/webapp/hotels/detail?hotelid=43844242&pricemode=80|1|2) |",
+        '| 嘉兴南北湖 | 约 ¥2,636 起 | 溪禾汤泉 | [查看](<https://example.com/a|b> "携程 | 详情") |',
+        "| 杭州开元森泊 | 约 ¥3,020 起 | 湘湖边 | [查看](https://en.wikipedia.org/wiki/Foo_(bar)|baz) |",
+        "| 已转义 | ¥999 | 正常 | [查看](https://example.com/already\\|escaped) |",
+        "| 自动链接 | ¥888 | 正常 | <https://example.com/auto|link> |",
+      ].join("\n"),
+    );
+
+    const rows = Array.from(container.querySelectorAll("tbody tr"));
+    expect(rows).toHaveLength(5);
+
+    const links = rows.map((row) => row.querySelector("td:last-child a"));
+    expect(links.map((link) => link?.textContent)).toEqual([
+      "查看",
+      "查看",
+      "查看",
+      "查看",
+      "https://example.com/auto|link",
+    ]);
+    expect(links.map((link) => link?.getAttribute("href"))).toEqual([
+      "https://m.ctrip.com/webapp/hotels/detail?hotelid=43844242&pricemode=80%7C1%7C2",
+      "https://example.com/a%7Cb",
+      "https://en.wikipedia.org/wiki/Foo_(bar)%7Cbaz",
+      "https://example.com/already%7Cescaped",
+      "https://example.com/auto%7Clink",
+    ]);
+    expect(links[1]?.getAttribute("title")).toBe("携程 | 详情");
+  });
+
+  it("does not alter fenced code blocks or unclosed links when escaping table pipes", () => {
+    const container = document.createElement("div");
+    container.innerHTML = renderMarkdown(
+      [
+        "```markdown",
+        "| A | B |",
+        "| --- | --- |",
+        "| x | [查看](https://example.com/a|b) |",
+        "```",
+        "",
+        "| A | B |",
+        "| --- | --- |",
+        "| [broken](https://example.com/a | note (ok) |",
+      ].join("\n"),
+    );
+
+    expect(container.querySelector("pre code")?.textContent).toContain(
+      "[查看](https://example.com/a|b)",
+    );
+    const cells = Array.from(container.querySelectorAll("tbody td"), (cell) => cell.textContent);
+    expect(cells).toEqual(["[broken](https://example.com/a", "note (ok)"]);
   });
 
   it("handles malformed markdown gracefully (error boundary)", () => {

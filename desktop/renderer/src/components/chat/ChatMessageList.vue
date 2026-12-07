@@ -1268,6 +1268,7 @@ function handleEditKeydown(e: KeyboardEvent) {
 /* Text content card inside assistant bubble */
 .chat-bubble.assistant .chat-text {
   width: fit-content;
+  min-width: 0;
   max-width: 100%;
   background: var(--bg-assistant-card);
   padding: 12px 16px;
@@ -1286,6 +1287,7 @@ function handleEditKeydown(e: KeyboardEvent) {
   flex-direction: column;
   align-items: flex-start;
   gap: 8px;
+  min-width: 0;
   max-width: 100%;
 }
 
@@ -1389,6 +1391,7 @@ function handleEditKeydown(e: KeyboardEvent) {
   color: var(--accent);
   text-decoration: underline;
   text-underline-offset: 2px;
+  overflow-wrap: anywhere;
 }
 
 .chat-text :deep(code) {
@@ -1452,21 +1455,61 @@ function handleEditKeydown(e: KeyboardEvent) {
   color: var(--text-secondary);
 }
 
-.chat-text :deep(table) {
+.chat-text :deep(.markdown-table-wrap),
+.context-panel__text :deep(.markdown-table-wrap),
+.thinking-block__text :deep(.markdown-table-wrap) {
+  max-width: 100%;
+  overflow-x: auto;
+  margin: 8px 0;
+}
+
+.chat-text :deep(.markdown-table-wrap)::-webkit-scrollbar,
+.context-panel__text :deep(.markdown-table-wrap)::-webkit-scrollbar,
+.thinking-block__text :deep(.markdown-table-wrap)::-webkit-scrollbar {
+  height: 6px;
+}
+
+.chat-text :deep(table),
+.context-panel__text :deep(table),
+.thinking-block__text :deep(table) {
   border-collapse: collapse;
   margin: 8px 0;
   font-size: 13px;
 }
 
-.chat-text :deep(th),
-.chat-text :deep(td) {
-  border: 1px solid var(--border);
-  padding: 5px 10px;
+.chat-text :deep(.markdown-table-wrap > table),
+.context-panel__text :deep(.markdown-table-wrap > table),
+.thinking-block__text :deep(.markdown-table-wrap > table) {
+  margin: 0;
 }
 
-.chat-text :deep(th) {
+.chat-text :deep(th),
+.chat-text :deep(td),
+.context-panel__text :deep(th),
+.context-panel__text :deep(td),
+.thinking-block__text :deep(th),
+.thinking-block__text :deep(td) {
+  border: 1px solid var(--border);
+  padding: 5px 10px;
+  vertical-align: top;
+}
+
+.chat-text :deep(th),
+.context-panel__text :deep(th),
+.thinking-block__text :deep(th) {
   background: var(--bg-tertiary);
   font-weight: 600;
+}
+
+.chat-text :deep(td a),
+.chat-text :deep(th a),
+.chat-text :deep(td :not(pre) > code),
+.chat-text :deep(th :not(pre) > code),
+.context-panel__text :deep(td a),
+.context-panel__text :deep(th a),
+.thinking-block__text :deep(td a),
+.thinking-block__text :deep(th a) {
+  overflow-wrap: anywhere;
 }
 
 .chat-text :deep(hr) {
