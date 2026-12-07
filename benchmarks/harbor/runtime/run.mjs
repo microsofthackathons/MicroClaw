@@ -46,7 +46,7 @@ visuals = new VisualRecorder({
   directory: path.dirname(output),
   mirrorDirectory: process.env.MICROCLAW_BENCH_REPORT_DIR,
   privacy: config?.evidence?.privacy === "redacted" ? "redacted" : "local-details",
-  secrets: [config?.model?.apiKey],
+  secrets: [...(task.secrets?.(config) ?? []), config?.model?.apiKey],
   title: task.title,
   titles: task.visuals,
 });
@@ -72,6 +72,16 @@ if (missing.length) {
     if (task.family === "local-model") {
       const { executeLocalModelLifecycle } = await import("./local-model-desktop.mjs");
       await executeLocalModelLifecycle(
+        config,
+        process.env.MICROCLAW_BENCH_WORK,
+        checkpoint,
+        progress,
+        (page, name, facts) => visuals.capture(page, name, facts),
+        task,
+      );
+    } else if (task.family === "cloud-model") {
+      const { executeCloudModelLifecycle } = await import("./cloud-model-desktop.mjs");
+      await executeCloudModelLifecycle(
         config,
         process.env.MICROCLAW_BENCH_WORK,
         checkpoint,

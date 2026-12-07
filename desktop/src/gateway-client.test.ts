@@ -1484,4 +1484,73 @@ describe("GatewayClient.generateSessionTitle", () => {
       deleteTranscript: true,
     });
   });
+
+  it("cancels in-flight background title generation cleanly without patching or failing", async () => {
+    const client = Object.create(GatewayClient.prototype) as GatewayClient;
+    const waiters = new Map<string, { resolve: (title: string) => void }>();
+    Object.assign(client, { sessionTitleWaiters: waiters, sessionTitlePromises: new Map() });
+    vi.spyOn(client, "loadHistory").mockResolvedValue({
+      messages: [
+        { role: "user", content: "Hello" },
+        { role: "assistant", content: "OK-1234" },
+      ],
+    });
+    const request = vi.spyOn(client, "request").mockResolvedValue(undefined);
+    const abortChat = vi.spyOn(client, "abortChat").mockResolvedValue(undefined);
+    vi.spyOn(client, "sendChat").mockResolvedValue(undefined);
+
+    const generated = client.generateSessionTitle("agent:main:main");
+    await vi.waitFor(() => expect(waiters.size).toBe(1));
+    await client.cancelSessionTitleGenerations();
+
+    await expect(generated).resolves.toBeNull();
+    expect(waiters.size).toBe(0);
+    expect(abortChat).toHaveBeenCalledWith(expect.stringMatching(/^agent:main:microclaw-title-/));
+    expect(request).not.toHaveBeenCalledWith("sessions.patch", expect.anything());
+  });
+
+  it("retries title transcript deletion once when the Gateway reports the throwaway session is still active", async () => {
+    vi.useFakeTimers();
+    try {
+      const client = Object.create(GatewayClient.prototype) as GatewayClient;
+      Object.assign(client, { sessionTitleWaiters: new Map(), sessionTitlePromises: new Map() });
+      vi.spyOn(client, "loadHistory").mockResolvedValue({
+        messages: [
+          { role: "user", content: "Quick check" },
+          { role: "assistant", content: "Done" },
+        ],
+      });
+      let deleteCalls = 0;
+      const request = vi.spyOn(client, "request").mockImplementation(async (method) => {
+        if (method === "sessions.delete") {
+          deleteCalls += 1;
+          if (deleteCalls === 1) throw new Error("Session is still active; try again.");
+        }
+        return undefined;
+      });
+      vi.spyOn(client, "sendChat").mockImplementation(async (titleSessionKey) => {
+        queueMicrotask(() => {
+          client["handleMessage"](
+            JSON.stringify({
+              type: "event",
+              event: "chat",
+              payload: {
+                sessionKey: titleSessionKey,
+                state: "final",
+                message: { role: "assistant", content: "Quick check" },
+              },
+            }),
+          );
+        });
+      });
+
+      await expect(client.generateSessionTitle("agent:main:main")).resolves.toBe("Quick check");
+      expect(deleteCalls).toBe(1);
+      await vi.advanceTimersByTimeAsync(500);
+      expect(deleteCalls).toBe(2);
+      expect(request).toHaveBeenCalledWith("sessions.delete", expect.anything());
+    } finally {
+      vi.useRealTimers();
+    }
+  });
 });

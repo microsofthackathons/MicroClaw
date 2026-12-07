@@ -1041,6 +1041,7 @@ import SessionModelRecoveryNotice from "@/components/SessionModelRecoveryNotice.
 import type { SessionModelRecovery } from "../../../src/session-model-types";
 import DefaultModelPicker from "@/components/DefaultModelPicker.vue";
 import { mergeLocalModelCatalog } from "@/utils/local-model-catalog";
+import { formatModelError } from "@/utils/local-model-presentation";
 import { isManagedLocalModel, type LocalModelCatalogEntry } from "../../../src/local-model-catalog";
 import { useLocalModelOperation } from "@/composables/use-local-model-operation";
 import { confirmLocalModelSwitch, releaseLocalModelSetup } from "@/utils/local-model-transition";
@@ -2344,7 +2345,7 @@ async function selectModel(modelRef: string) {
     await refreshModelsConfig();
     ElMessage.success(t("settings.modelSwitched", { model: modelRef }));
   } catch (error) {
-    ElMessage.error(error instanceof Error ? error.message : String(error));
+    ElMessage.error(formatModelError(error, t));
     await refreshModelsConfig();
   } finally {
     switchingModelRef.value = "";
@@ -2400,7 +2401,7 @@ async function removeProviderConnection(providerKey: string): Promise<void> {
     if (error !== "cancel" && error !== "close") {
       ElMessage.error(
         t("settings.configSaveFailed", {
-          error: error instanceof Error ? error.message : String(error),
+          error: formatModelError(error, t),
         }),
       );
     }
@@ -2450,7 +2451,7 @@ async function removeCustomModel(idx: number) {
     applyModelsConfig(nextConfig);
     ElMessage.success(t("settings.customModelDeleted"));
   } catch (err: any) {
-    ElMessage.error(t("settings.configSaveFailed", { error: err.message || err }));
+    ElMessage.error(t("settings.configSaveFailed", { error: formatModelError(err, t) }));
   } finally {
     await refreshModelsConfig();
     removingModelRef.value = "";
@@ -2509,7 +2510,7 @@ async function disconnectGitHubCopilot() {
     await refreshModelsConfig();
     ElMessage.error(
       t("settings.copilotDisconnectFailed", {
-        error: error instanceof Error ? error.message : String(error),
+        error: formatModelError(error, t),
       }),
     );
   } finally {

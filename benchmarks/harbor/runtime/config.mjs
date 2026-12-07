@@ -1,8 +1,9 @@
 import fs from "node:fs/promises";
 import path from "node:path";
 import os from "node:os";
+import { randomUUID } from "node:crypto";
 import { fileURLToPath, pathToFileURL } from "node:url";
-import { getCase, defaultTask } from "./cases.mjs";
+import { cases, getCase, defaultTask } from "./cases.mjs";
 import { protectConfig, resolveCredentials } from "./credentials.mjs";
 import { isReviewedCredentialRuntime } from "../support/credentials/reviewed-runtimes.mjs";
 
@@ -17,8 +18,9 @@ export function configTemplate() {
   return {
     schema: 1,
     instructions:
-      "Configure a packaged MicroClaw build with Goals and a test model. Run check after entering credentials to protect them with Windows DPAPI. Keep this file outside the repository.",
+      "Configure a packaged MicroClaw build with Goals and a test model (and qwen.apiKey / minimax.apiKey when running cloud-model lifecycle tasks). Run check after entering credentials to protect them with Windows DPAPI. Keep this file outside the repository.",
     appPath: path.join(repoRoot, "desktop/release/win-unpacked/MicroClawDesktop.exe"),
+    ...Object.assign({}, ...Object.values(cases).map((task) => task.configDefaults ?? {})),
     model: { provider: "openai-compatible", baseUrl: "", id: "", apiKey: "" },
     evidence: { privacy: "local-details" },
   };
@@ -153,7 +155,7 @@ export async function readConfig(filename = defaultConfigPath, selection = defau
   return { config, missing };
 }
 export async function initializeConfig(filename = defaultConfigPath, taskId = defaultTask) {
-  getCase(taskId);
+  const task = getCase(taskId);
   const relative = path.relative(repoRoot, path.resolve(filename));
   if (!relative || (!relative.startsWith(".." + path.sep) && !path.isAbsolute(relative)))
     throw new Error("Credential file must be outside the repository");
@@ -165,6 +167,28 @@ export async function initializeConfig(filename = defaultConfigPath, taskId = de
     });
   } catch (error) {
     if (error.code !== "EEXIST") throw error;
+    if (task?.configDefaults) {
+      const before = await fs.readFile(filename, "utf8");
+      const config = JSON.parse(before);
+      if (config?.schema !== 1) throw new Error("Unsupported configuration schema");
+      const additions = Object.fromEntries(
+        Object.entries(task.configDefaults).filter(([key]) => config[key] === undefined),
+      );
+      if (Object.keys(additions).length) {
+        const staged = path.join(path.dirname(filename), `.harbor-config-${randomUUID()}.tmp`);
+        try {
+          await fs.writeFile(staged, JSON.stringify({ ...config, ...additions }, null, 2) + "\n", {
+            flag: "wx",
+            mode: 0o600,
+          });
+          if ((await fs.readFile(filename, "utf8")) !== before)
+            throw new Error("Configuration changed; retry");
+          await fs.rename(staged, filename);
+        } finally {
+          await fs.unlink(staged).catch(() => {});
+        }
+      }
+    }
   }
   return filename;
 }

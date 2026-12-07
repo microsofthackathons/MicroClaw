@@ -1,0 +1,18 @@
+{
+  "schema": 1,
+  "task": "minimax-model-ui-lifecycle",
+  "language": "zh-CN",
+  "providerKey": "minimax",
+  "expectedBaseUrl": "https://api.minimax.cn/v1",
+  "requiredCheckpoints": [
+    "isolated",
+    "initial-clean",
+    "provider-form-opened",
+    "provider-connected",
+    "default-model-selected",
+    "cloud-chat-verified",
+    "provider-removed",
+    "ux-audit",
+    "cleanup"
+  ]
+}

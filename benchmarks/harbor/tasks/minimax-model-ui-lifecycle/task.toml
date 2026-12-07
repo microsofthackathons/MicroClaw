@@ -1,0 +1,21 @@
+schema_version = "1.4"
+
+[task]
+name = "microclaw/minimax-model-ui-lifecycle"
+description = "Configure the managed MiniMax provider via UI in zh-CN, verify live model discovery and default switching, complete 2 real chat turns with zero errors, and remove the connection cleanly."
+keywords = ["microclaw", "minimax", "model-provider", "zh-CN", "windows"]
+
+[metadata]
+execution = "scripted-ui"
+status = "provider-api-key-required"
+
+[agent]
+timeout_sec = 900
+
+[verifier]
+timeout_sec = 30
+environment_mode = "shared"
+
+[environment]
+os = "windows"
+network_mode = "public"

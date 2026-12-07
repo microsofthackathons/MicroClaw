@@ -53,6 +53,8 @@ class WindowsDesktop(BaseEnvironment):
                 "goals-chat-lifecycle",
                 "goals-agent-isolation",
                 "local-model-ui-lifecycle",
+                "qwen-model-ui-lifecycle",
+                "minimax-model-ui-lifecycle",
             }
             or not (definition / "desktop.json").is_file()
         ):

@@ -1,0 +1,1 @@
+在全新隔离的中文（`zh-CN`）MicroClaw 桌面端环境中，通过「设置 → 模型 → MiniMax」完成受管 MiniMax 模型提供商的超轻量用户闭环：校验初始未配置状态、填入受保护的 `minimax.apiKey` 并通过实时 `/models` 校验保存连接、在默认模型选择器中优先切换至最低成本的 `MiniMax-M3.1-Flash`、发起 1 轮极短验证码回显对话以最小化 Token 消耗，最后在设置页移除 MiniMax 连接并确认零错误与表单/弹窗 UX 合规。

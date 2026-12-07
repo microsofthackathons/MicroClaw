@@ -109,7 +109,7 @@ export async function waitForDesktopWindow(
 
 export async function createProfile(root, config, baseEnvironment = process.env, options = {}) {
   const task = options.task ?? getCase();
-  assert.ok(["goals", "local-model"].includes(task.family));
+  assert.ok(["goals", "local-model", "cloud-model"].includes(task.family));
   await fs.mkdir(root, { recursive: false });
   for (const name of [
     "home",
