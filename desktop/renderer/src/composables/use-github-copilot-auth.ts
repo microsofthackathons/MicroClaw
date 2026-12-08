@@ -17,6 +17,7 @@ interface GitHubCopilotAuthOptions {
 
 export function useGitHubCopilotAuth(options: GitHubCopilotAuthOptions) {
   const state = ref<GitHubCopilotAuthState>("idle");
+  const signedIn = ref(false);
   const sessionId = ref<string | null>(null);
   const verificationUrl = ref("https://github.com/login/device");
   const userCode = ref("");
@@ -24,6 +25,7 @@ export function useGitHubCopilotAuth(options: GitHubCopilotAuthOptions) {
   const models = ref<Array<{ id: string; name: string }>>([]);
   const selectedModel = ref("");
   let requestGeneration = 0;
+  let preferredDefaultModel: string | undefined;
   let pendingEvent: GitHubCopilotLoginEvent | null = null;
   let removeListener: (() => void) | undefined;
   let startRequest: Promise<{ sessionId: string }> | null = null;
@@ -58,10 +60,31 @@ export function useGitHubCopilotAuth(options: GitHubCopilotAuthOptions) {
     applyModels(generation, catalog, preferredModel);
   }
 
+  async function reloadModels(): Promise<void> {
+    if (!signedIn.value || loginInProgress.value) return;
+    const generation = ++requestGeneration;
+    state.value = "checking";
+    models.value = [];
+    selectedModel.value = "";
+    options.clearError();
+    try {
+      await loadModels(generation, preferredDefaultModel);
+    } catch (error) {
+      if (generation !== requestGeneration || !options.isActive()) return;
+      state.value = "error";
+      options.setError(
+        t("modelSetup.copilotModelsFailed", {
+          error: error instanceof Error ? error.message : String(error),
+        }),
+      );
+    }
+  }
+
   async function loadStatus(startLoginWhenDisconnected = false): Promise<void> {
     if (loginInProgress.value && sessionId.value) return;
     const generation = ++requestGeneration;
     state.value = "checking";
+    signedIn.value = false;
     models.value = [];
     selectedModel.value = "";
     pendingEvent = null;
@@ -84,7 +107,18 @@ export function useGitHubCopilotAuth(options: GitHubCopilotAuthOptions) {
         if (startLoginWhenDisconnected) await startLogin();
         return;
       }
-      await loadModels(generation);
+      signedIn.value = true;
+      try {
+        await loadModels(generation, preferredDefaultModel);
+      } catch (error) {
+        if (generation !== requestGeneration || !options.isActive()) return;
+        state.value = "error";
+        options.setError(
+          t("modelSetup.copilotModelsFailed", {
+            error: error instanceof Error ? error.message : String(error),
+          }),
+        );
+      }
     } catch (error) {
       if (generation !== requestGeneration || !options.isActive()) return;
       state.value = "error";
@@ -106,6 +140,8 @@ export function useGitHubCopilotAuth(options: GitHubCopilotAuthOptions) {
     }
     if (event.status === "success") {
       sessionId.value = null;
+      signedIn.value = true;
+      preferredDefaultModel = event.defaultModel;
       const generation = ++requestGeneration;
       if (models.value.length > 0) {
         applyModels(generation, models.value, event.defaultModel);
@@ -113,7 +149,7 @@ export function useGitHubCopilotAuth(options: GitHubCopilotAuthOptions) {
       }
       state.value = "checking";
       void loadModels(generation, event.defaultModel).catch((error) => {
-        if (generation !== requestGeneration) return;
+        if (generation !== requestGeneration || !options.isActive()) return;
         state.value = "error";
         options.setError(
           t("modelSetup.copilotModelsFailed", {
@@ -213,6 +249,8 @@ export function useGitHubCopilotAuth(options: GitHubCopilotAuthOptions) {
   async function reset(): Promise<void> {
     requestGeneration += 1;
     sessionId.value = null;
+    signedIn.value = false;
+    preferredDefaultModel = undefined;
     pendingEvent = null;
     state.value = "idle";
     userCode.value = "";
@@ -238,12 +276,14 @@ export function useGitHubCopilotAuth(options: GitHubCopilotAuthOptions) {
 
   return {
     state,
+    signedIn,
     models,
     selectedModel,
     userCode,
     loginInProgress,
     codeExpiryMinutes,
     loadStatus,
+    reloadModels,
     startLogin,
     cancelLogin,
     reset,

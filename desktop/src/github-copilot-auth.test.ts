@@ -342,6 +342,108 @@ describe("GitHub Copilot model discovery", () => {
     await expect(listGitHubCopilotModels(missingRuntime, queryGateway)).resolves.toEqual(models);
     expect(queryGateway).toHaveBeenCalledOnce();
   });
+
+  it("reads the prepared cache after a 5s foreground wait cutoff when background discovery finishes", async () => {
+    let clock = 10_000;
+    const queryGateway = vi.fn(async (params: Record<string, unknown>) => {
+      if (params.refresh === true) {
+        clock += 5_050;
+        return { models: [] };
+      }
+      if (params.preparedOnly === true) {
+        clock += 10;
+        return liveCatalog;
+      }
+      return { models: [] };
+    });
+
+    await expect(
+      listGitHubCopilotModels(missingRuntime, queryGateway, {
+        now: () => clock,
+        wait: async () => {},
+      }),
+    ).resolves.toEqual(liveModels);
+    expect(queryGateway.mock.calls.map(([params]) => params)).toEqual([
+      { agentId: "main", provider: "github-copilot", view: "all", refresh: true },
+      { agentId: "main", provider: "github-copilot", view: "all", preparedOnly: true },
+    ]);
+  });
+
+  it("re-attaches to in-flight refresh across multiple 5s foreground cutoffs until discovery completes", async () => {
+    let clock = 10_000;
+    let refreshCalls = 0;
+    const queryGateway = vi.fn(async (params: Record<string, unknown>) => {
+      if (params.preparedOnly === true) {
+        clock += 10;
+        return { models: [] };
+      }
+      refreshCalls += 1;
+      if (refreshCalls < 3) {
+        clock += 5_050;
+        return { models: [] };
+      }
+      clock += 2_200;
+      return liveCatalog;
+    });
+
+    await expect(
+      listGitHubCopilotModels(missingRuntime, queryGateway, {
+        now: () => clock,
+        wait: async () => {},
+      }),
+    ).resolves.toEqual(liveModels);
+    expect(refreshCalls).toBe(3);
+    expect(queryGateway.mock.calls.map(([params]) => params)).toEqual([
+      { agentId: "main", provider: "github-copilot", view: "all", refresh: true },
+      { agentId: "main", provider: "github-copilot", view: "all", preparedOnly: true },
+      { agentId: "main", provider: "github-copilot", view: "all", refresh: true },
+      { agentId: "main", provider: "github-copilot", view: "all", preparedOnly: true },
+      { agentId: "main", provider: "github-copilot", view: "all", refresh: true },
+    ]);
+  });
+
+  it("retries transient Gateway reload aborts before falling back to the CLI", async () => {
+    let clock = 1_000;
+    const waits: number[] = [];
+    const queryGateway = vi
+      .fn()
+      .mockRejectedValueOnce(new Error("AbortError: This operation was aborted: code=20"))
+      .mockResolvedValueOnce(liveCatalog);
+
+    await expect(
+      listGitHubCopilotModels(missingRuntime, queryGateway, {
+        now: () => clock,
+        wait: async (ms) => {
+          waits.push(ms);
+          clock += ms;
+        },
+      }),
+    ).resolves.toEqual(liveModels);
+    expect(queryGateway).toHaveBeenCalledTimes(2);
+    expect(waits).toEqual([400]);
+  });
+
+  it("stops waiting immediately when a subsequent refresh completes quickly with zero models", async () => {
+    let clock = 10_000;
+    let refreshCalls = 0;
+    const queryGateway = vi.fn(async (params: Record<string, unknown>) => {
+      if (params.preparedOnly === true) {
+        clock += 10;
+        return { models: [] };
+      }
+      refreshCalls += 1;
+      clock += refreshCalls === 1 ? 5_050 : 600;
+      return { models: [] };
+    });
+
+    await expect(
+      listGitHubCopilotModels(missingRuntime, queryGateway, {
+        now: () => clock,
+        wait: async () => {},
+      }),
+    ).rejects.toThrow("OpenClaw CLI was not found");
+    expect(refreshCalls).toBe(2);
+  });
 });
 
 describe("parseGitHubCopilotWorkerLine", () => {

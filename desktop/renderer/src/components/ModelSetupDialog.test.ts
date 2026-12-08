@@ -1093,6 +1093,65 @@ describe("ModelSetupDialog", () => {
     expect(cancelGitHubCopilotLogin).not.toHaveBeenCalled();
   });
 
+  it("keeps signed-in state and offers Reload models when post-login discovery returns empty", async () => {
+    listGitHubCopilotModels.mockResolvedValueOnce([]).mockResolvedValueOnce([
+      { id: "github-copilot/gpt-5.6-sol", name: "GPT-5.6 Sol" },
+      { id: "github-copilot/gpt-5.4", name: "GPT-5.4" },
+    ]);
+    const wrapper = mountDialog();
+    await openGitHubCopilotForm(wrapper);
+    await wrapper.find(".primary-action").trigger("click");
+    await flushPromises();
+
+    githubCopilotLoginListener?.({
+      sessionId: "copilot-session",
+      status: "success",
+      defaultModel: "github-copilot/gpt-5.4",
+    });
+    await flushPromises();
+
+    expect(wrapper.text()).toContain("GitHub Copilot connected");
+    expect(wrapper.text()).toContain("Sign in with another account");
+    expect(wrapper.text()).toContain("no models were returned yet");
+    expect(wrapper.find(".primary-action").text()).toBe("Reload models");
+    expect(startGitHubCopilotLogin).toHaveBeenCalledOnce();
+
+    await wrapper.find(".primary-action").trigger("click");
+    await flushPromises();
+
+    expect(startGitHubCopilotLogin).toHaveBeenCalledOnce();
+    expect(listGitHubCopilotModels).toHaveBeenCalledTimes(2);
+    expect(wrapper.find(".primary-action").text()).toBe("Use selected model");
+    expect(wrapper.find("select").element.value).toBe("github-copilot/gpt-5.4");
+    wrapper.unmount();
+  });
+
+  it("offers Reload models in inline manage mode when already signed in and model loading fails", async () => {
+    getGitHubCopilotStatus.mockResolvedValue({ authenticated: true });
+    listGitHubCopilotModels
+      .mockRejectedValueOnce(new Error("Gateway busy"))
+      .mockResolvedValueOnce([{ id: "github-copilot/gpt-5.6-sol", name: "GPT-5.6 Sol" }]);
+    const wrapper = mountDialog({
+      inline: true,
+      manageOnly: true,
+      initialFamily: "github-copilot",
+    });
+    await flushPromises();
+
+    expect(wrapper.text()).toContain("GitHub Copilot connected");
+    expect(wrapper.text()).toContain("Could not load GitHub Copilot models: Gateway busy");
+    expect(wrapper.find(".primary-action").text()).toBe("Reload models");
+    expect(startGitHubCopilotLogin).not.toHaveBeenCalled();
+
+    await wrapper.find(".primary-action").trigger("click");
+    await flushPromises();
+
+    expect(startGitHubCopilotLogin).not.toHaveBeenCalled();
+    expect(listGitHubCopilotModels).toHaveBeenCalledTimes(2);
+    expect(wrapper.find(".primary-action").text()).toBe("Save");
+    wrapper.unmount();
+  });
+
   it("validates and saves a keyless local provider using the tested Base URL", async () => {
     const wrapper = mountDialog();
     await openCustomForm(wrapper);
