@@ -57,7 +57,19 @@
         </template>
         <template v-else-if="!failure && !error && !terminalError">
           <div class="progress-state">
-            <p class="progress-label" role="status" aria-live="polite">{{ progressLabel }}</p>
+            <div class="progress-header">
+              <p class="progress-label" role="status" aria-live="polite">{{ progressLabel }}</p>
+              <span v-if="downloadStepText" class="progress-step" data-testid="local-download-step">
+                {{ downloadStepText }}
+              </span>
+              <span
+                v-else-if="!downloadProgress && elapsedSeconds > 0"
+                class="progress-elapsed"
+                data-testid="local-download-elapsed"
+              >
+                {{ t("fixedLocal.elapsedSeconds", { seconds: elapsedSeconds }) }}
+              </span>
+            </div>
             <div
               v-if="downloadProgress"
               class="download-metrics"
@@ -94,6 +106,36 @@
               {{ t("fixedLocal.preparingHint") }}
             </p>
             <div
+              v-if="downloadProgress && downloadStep"
+              class="progress-track determinate segmented"
+              aria-hidden="true"
+            >
+              <div
+                v-for="segment in downloadStep.total"
+                :key="segment"
+                class="progress-segment"
+                :data-state="
+                  segment < downloadStep.current
+                    ? 'done'
+                    : segment === downloadStep.current
+                      ? 'active'
+                      : 'pending'
+                "
+              >
+                <span
+                  :style="{
+                    width:
+                      segment < downloadStep.current
+                        ? '100%'
+                        : segment === downloadStep.current
+                          ? `${downloadProgress.percent}%`
+                          : '0%',
+                  }"
+                />
+              </div>
+            </div>
+            <div
+              v-else
               class="progress-track"
               :class="{ determinate: downloadProgress }"
               aria-hidden="true"
@@ -104,7 +146,9 @@
             </div>
             <progress
               class="accessible-progress"
-              :aria-label="progressLabel"
+              :aria-label="
+                downloadStepText ? `${progressLabel} (${downloadStepText})` : progressLabel
+              "
               :value="downloadProgress?.percent"
               :max="100"
             />
@@ -140,7 +184,10 @@
 import { computed, onMounted, onUnmounted, ref, watch } from "vue";
 import { t } from "@/i18n";
 import { useLocalModelOperation } from "@/composables/use-local-model-operation";
-import { parseManagedDownloadProgress } from "@/utils/local-model-presentation";
+import {
+  parseManagedDownloadProgress,
+  resolveManagedDownloadStep,
+} from "@/utils/local-model-presentation";
 import { LOCAL_MODEL_PRESETS } from "../../../src/local-model-catalog";
 
 const props = defineProps<{
@@ -199,6 +246,57 @@ const progressMessage = computed(() =>
 );
 const downloadProgress = computed(() =>
   parseManagedDownloadProgress(progressMessage.value, preset.value?.name),
+);
+const downloadStep = computed(() =>
+  downloadProgress.value
+    ? resolveManagedDownloadStep(downloadProgress.value.stage, download.value)
+    : null,
+);
+const downloadStepText = computed(() =>
+  downloadStep.value
+    ? t("fixedLocal.downloadStep", {
+        current: downloadStep.value.current,
+        total: downloadStep.value.total,
+      })
+    : "",
+);
+const indeterminateStageKey = computed(() => {
+  if (
+    !showDialog.value ||
+    awaitingConsent.value ||
+    failure.value ||
+    error.value ||
+    terminalError.value ||
+    downloadProgress.value
+  ) {
+    return null;
+  }
+  if (props.providerPending) return "installingRuntime";
+  if (selecting.value) return "selecting";
+  if (confirming.value) return "confirming";
+  if (progressMessage.value) return `progress:${progressMessage.value}`;
+  return "preparing";
+});
+const elapsedSeconds = ref(0);
+let elapsedTimer: ReturnType<typeof setInterval> | undefined;
+function clearElapsedTimer() {
+  if (elapsedTimer !== undefined) {
+    clearInterval(elapsedTimer);
+    elapsedTimer = undefined;
+  }
+}
+watch(
+  indeterminateStageKey,
+  (stageKey) => {
+    clearElapsedTimer();
+    elapsedSeconds.value = 0;
+    if (!stageKey) return;
+    const started = performance.now();
+    elapsedTimer = setInterval(() => {
+      elapsedSeconds.value = Math.floor((performance.now() - started) / 1000);
+    }, 1000);
+  },
+  { immediate: true, flush: "sync" },
 );
 const displayedSpeed = ref(0);
 let speedStage: string | undefined;
@@ -412,6 +510,7 @@ watch(
 onMounted(() => void start());
 onUnmounted(() => {
   disposed = true;
+  clearElapsedTimer();
   emit("busy", false);
   emit("visible", false);
 });
@@ -561,9 +660,26 @@ button:disabled {
   border-radius: 10px;
   background: var(--download-subtle);
 }
+.progress-header {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 12px;
+}
 .progress-label {
   margin: 0;
   font-size: 13px;
+  font-weight: 500;
+}
+.progress-step,
+.progress-elapsed {
+  flex-shrink: 0;
+  color: var(--download-muted);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+.progress-step {
   font-weight: 500;
 }
 .progress-state .hint {
@@ -592,6 +708,19 @@ button:disabled {
 .progress-track {
   height: 4px;
   margin-top: 16px;
+  border-radius: 4px;
+  background: var(--download-border);
+  overflow: hidden;
+}
+.progress-track.segmented {
+  display: flex;
+  gap: 4px;
+  background: transparent;
+  overflow: visible;
+}
+.progress-segment {
+  flex: 1 1 0;
+  height: 100%;
   border-radius: 4px;
   background: var(--download-border);
   overflow: hidden;

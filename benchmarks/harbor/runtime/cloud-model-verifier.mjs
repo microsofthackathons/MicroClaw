@@ -80,7 +80,11 @@ export function evaluateCloudModelLifecycle(evidence, expected) {
     params.live !== true ||
     params.contextMode !== "budget" ||
     !(params.nativeContextWindow >= 128_000) ||
-    params.extraControlsHidden !== true
+    params.contextControlsHidden !== true ||
+    (params.canConfigureThinking === true &&
+      (params.thinkingControlVisible !== true ||
+        params.sameRowAsModelPicker !== true ||
+        params.thinkingRoundTripOk !== true))
   ) {
     failures.push("default-model-params-proof");
   } else {

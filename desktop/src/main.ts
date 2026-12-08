@@ -9991,7 +9991,6 @@ const applicationStartup = app.whenReady().then(async () => {
               app.isPackaged,
               process.resourcesPath,
             ),
-            qwenPluginSource: resolveBundledQwenPluginRoot(app.isPackaged, process.resourcesPath),
             stateDir: getOpenClawStateDir(),
             hostPackageDir: path.join(runtimeRoot, "node_modules", "openclaw"),
           });
