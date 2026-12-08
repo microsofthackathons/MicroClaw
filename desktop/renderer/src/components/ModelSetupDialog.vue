@@ -177,14 +177,21 @@
                   {{
                     t(
                       githubAuthState === "checking"
-                        ? "modelSetup.copilotChecking"
+                        ? githubSignedIn
+                          ? "modelSetup.copilotLoadingModels"
+                          : "modelSetup.copilotChecking"
                         : "modelSetup.copilotStarting",
                     )
                   }}
                 </span>
                 <span class="copilot-auth-hint">{{ t("modelSetup.copilotTokenPrivacy") }}</span>
               </template>
-              <template v-else-if="githubAuthState === 'authenticated'">
+              <template
+                v-else-if="
+                  githubAuthState === 'authenticated' ||
+                  (githubAuthState === 'error' && githubSignedIn)
+                "
+              >
                 <span class="copilot-auth-success">{{ t("modelSetup.copilotConnected") }}</span>
                 <button
                   class="text-action copilot-open-action"
@@ -660,12 +667,14 @@ const isGitHubCopilot = computed(() => selectedFamilyId.value === "github-copilo
 const isLocalProvider = computed(() => selectedFamilyId.value === "local");
 const {
   state: githubAuthState,
+  signedIn: githubSignedIn,
   models: githubModels,
   selectedModel: selectedGitHubModel,
   userCode: githubUserCode,
   loginInProgress: githubLoginInProgress,
   codeExpiryMinutes: githubCodeExpiryMinutes,
   loadStatus: loadGitHubCopilotStatus,
+  reloadModels: reloadGitHubCopilotModels,
   startLogin: startGitHubCopilotLogin,
   cancelLogin: cancelGitHubCopilotLogin,
   reset: resetGitHubCopilotState,
@@ -704,6 +713,10 @@ const formPrimaryLabel = computed(() => {
   if (isGitHubCopilot.value) {
     if (saving.value) return t("modelSetup.starting");
     if (githubAuthState.value === "authenticated") return t("modelSetup.copilotUseModel");
+    if (githubAuthState.value === "error" && githubSignedIn.value)
+      return t("modelSetup.copilotReloadModels");
+    if (githubAuthState.value === "checking" && githubSignedIn.value)
+      return t("modelManager.loading");
     if (
       githubAuthState.value === "checking" ||
       githubAuthState.value === "signing-in" ||
@@ -965,6 +978,8 @@ function handleFormPrimaryAction(): void {
   if (isGitHubCopilot.value) {
     if (githubAuthState.value === "authenticated") {
       void saveGitHubCopilotModel();
+    } else if (githubAuthState.value === "error" && githubSignedIn.value) {
+      void reloadGitHubCopilotModels();
     } else {
       void startGitHubCopilotLogin();
     }

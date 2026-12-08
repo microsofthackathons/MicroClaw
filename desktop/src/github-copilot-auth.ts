@@ -16,6 +16,11 @@ const AUTH_TIMEOUT_MS = 20 * 60_000;
 const CLI_TIMEOUT_MS = 30_000;
 export const GITHUB_COPILOT_CATALOG_TIMEOUT_MS = 210_000;
 export const GITHUB_COPILOT_CATALOG_CACHE_MS = 60_000;
+export const GITHUB_COPILOT_CATALOG_FOREGROUND_WAIT_MS = 4_000;
+export const GITHUB_COPILOT_CATALOG_DISCOVERY_WAIT_BUDGET_MS = 40_000;
+const GATEWAY_CATALOG_MAX_DISCOVERY_ROUNDS = 7;
+const GATEWAY_CATALOG_TRANSIENT_RETRY_DELAY_MS = 400;
+const GATEWAY_CATALOG_MAX_TRANSIENT_RETRIES = 2;
 const MAX_OUTPUT_BYTES = 1024 * 1024;
 const AUTH_STATUS_CACHE_MS = 30_000;
 const MAX_GATEWAY_MODELS = 5_000;
@@ -456,9 +461,104 @@ export async function disconnectGitHubCopilot(
   }
 }
 
+export interface GitHubCopilotCatalogQueryOptions {
+  now?: () => number;
+  wait?: (ms: number) => Promise<void>;
+  foregroundWaitThresholdMs?: number;
+  discoveryWaitBudgetMs?: number;
+  maxDiscoveryRounds?: number;
+  transientRetryDelayMs?: number;
+  maxTransientRetries?: number;
+}
+
+function isRetryableGatewayCatalogError(error: unknown): boolean {
+  const message = error instanceof Error ? error.message : String(error);
+  return /AbortError|This operation was aborted|Model catalog changed while preparing|Model catalog is not ready|UNAVAILABLE|not ready/i.test(
+    message,
+  );
+}
+
+async function queryGatewayGitHubCopilotModels(
+  queryGateway: (params: Record<string, unknown>, timeoutMs: number) => Promise<unknown>,
+  isCurrent: () => boolean,
+  options: GitHubCopilotCatalogQueryOptions = {},
+): Promise<GitHubCopilotModel[]> {
+  const now = options.now ?? (() => performance.now());
+  const wait =
+    options.wait ?? ((ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms)));
+  const foregroundWaitThresholdMs =
+    options.foregroundWaitThresholdMs ?? GITHUB_COPILOT_CATALOG_FOREGROUND_WAIT_MS;
+  const discoveryWaitBudgetMs =
+    options.discoveryWaitBudgetMs ?? GITHUB_COPILOT_CATALOG_DISCOVERY_WAIT_BUDGET_MS;
+  const maxDiscoveryRounds = options.maxDiscoveryRounds ?? GATEWAY_CATALOG_MAX_DISCOVERY_ROUNDS;
+  const transientRetryDelayMs =
+    options.transientRetryDelayMs ?? GATEWAY_CATALOG_TRANSIENT_RETRY_DELAY_MS;
+  const maxTransientRetries = options.maxTransientRetries ?? GATEWAY_CATALOG_MAX_TRANSIENT_RETRIES;
+
+  const baseParams = {
+    agentId: GITHUB_COPILOT_AUTH_AGENT_ID,
+    provider: "github-copilot",
+    view: "all",
+  };
+  const deadline = now() + discoveryWaitBudgetMs;
+  let transientRetries = 0;
+
+  const queryOnce = async (
+    params: Record<string, unknown>,
+  ): Promise<{ models: GitHubCopilotModel[]; elapsedMs: number }> => {
+    while (true) {
+      const startedAt = now();
+      try {
+        const models = parseGitHubCopilotGatewayModels(
+          await queryGateway(params, GITHUB_COPILOT_CATALOG_TIMEOUT_MS),
+        );
+        return { models, elapsedMs: Math.max(0, now() - startedAt) };
+      } catch (error) {
+        if (
+          !isCurrent() ||
+          transientRetries >= maxTransientRetries ||
+          !isRetryableGatewayCatalogError(error)
+        ) {
+          throw error;
+        }
+        transientRetries += 1;
+        await wait(transientRetryDelayMs);
+        if (!isCurrent()) return { models: [], elapsedMs: 0 };
+      }
+    }
+  };
+
+  // A nonempty prepared catalog can contain only the bundled manifest.
+  // Refresh account discovery so newly available models reach the pickers.
+  let attempt = await queryOnce({ ...baseParams, refresh: true });
+  if (attempt.models.length > 0 || !isCurrent()) return attempt.models;
+
+  // OpenClaw caps foreground catalog discovery waits at 5s (MODEL_CATALOG_FOREGROUND_WAIT_MS)
+  // while discovery continues in the background. When refresh hits that cutoff and returns [],
+  // probe the prepared cache first (in case background discovery just finished) and otherwise
+  // re-attach to the in-flight refresh until models appear or the discovery budget expires.
+  for (
+    let round = 0;
+    round < maxDiscoveryRounds &&
+    attempt.elapsedMs >= foregroundWaitThresholdMs &&
+    now() < deadline &&
+    isCurrent();
+    round += 1
+  ) {
+    const prepared = await queryOnce({ ...baseParams, preparedOnly: true });
+    if (prepared.models.length > 0 || !isCurrent()) return prepared.models;
+    if (now() >= deadline) break;
+    attempt = await queryOnce({ ...baseParams, refresh: true });
+    if (attempt.models.length > 0 || !isCurrent()) return attempt.models;
+  }
+
+  return [];
+}
+
 export async function listGitHubCopilotModels(
   runtime: GitHubCopilotAuthRuntime,
   queryGateway?: (params: Record<string, unknown>, timeoutMs: number) => Promise<unknown>,
+  options?: GitHubCopilotCatalogQueryOptions,
 ): Promise<GitHubCopilotModel[]> {
   if (modelCatalogCache && modelCatalogCache.expiresAt > Date.now())
     return modelCatalogCache.models;
@@ -468,24 +568,17 @@ export async function listGitHubCopilotModels(
   const request = (async () => {
     if (queryGateway) {
       try {
-        // A nonempty prepared catalog can contain only the bundled manifest.
-        // Refresh account discovery so newly available models reach the pickers.
-        const refreshed = parseGitHubCopilotGatewayModels(
-          await queryGateway(
-            {
-              agentId: GITHUB_COPILOT_AUTH_AGENT_ID,
-              provider: "github-copilot",
-              view: "all",
-              refresh: true,
-            },
-            GITHUB_COPILOT_CATALOG_TIMEOUT_MS,
-          ),
+        const refreshed = await queryGatewayGitHubCopilotModels(
+          queryGateway,
+          () => generation === modelCatalogGeneration,
+          options,
         );
         if (refreshed.length > 0) return refreshed;
       } catch (error) {
         console.warn("[github-copilot-auth] Gateway model catalog unavailable:", error);
       }
     }
+    if (generation !== modelCatalogGeneration) return [];
     const output = await runOpenClawJson(
       runtime,
       buildGitHubCopilotModelsArgs(),
