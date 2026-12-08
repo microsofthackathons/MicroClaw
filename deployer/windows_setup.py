@@ -116,6 +116,12 @@ _TODO_PLUGIN_PACKAGE = "@microclaw/todos"
 _TODO_PLUGIN_ASSETS = ("package.json", "openclaw.plugin.json", "index.mjs", "store.mjs")
 _TODO_PLUGIN_MAX_FILE_BYTES = 1024 * 1024
 _TODO_PLUGIN_DIR_RE = re.compile(r"^microclaw-todos-[a-f0-9]{64}$")
+_QWEN_PLUGIN_ID = "qwen"
+_QWEN_RESOURCE_DIR_NAME = "openclaw-qwen"
+_QWEN_PLUGIN_PACKAGE = "@openclaw/qwen-provider"
+_QWEN_PLUGIN_MANIFEST = "microclaw-runtime.json"
+_QWEN_PLUGIN_CONTRACT = "microclaw.qwen-runtime.v1"
+_QWEN_PLUGIN_DIR_RE = re.compile(r"^openclaw-qwen-[a-f0-9]{64}$")
 _INSTALLER_BUNDLED_PLUGINS_ARGUMENT = "--prepare-installer-bundled-plugins"
 _INSTALLER_BUNDLED_PLUGINS_RECEIPT = "MICROCLAW_INSTALLER_BUNDLED_PLUGINS "
 
@@ -4708,7 +4714,12 @@ class WindowsSetup:
                     resources / _TODO_PLUGIN_ID
                 )
                 expected_todo_dir_name = f"{_TODO_PLUGIN_ID}-{expected_todo_fingerprint}"
+                expected_qwen_fingerprint = self._verify_qwen_plugin_source(
+                    resources / _QWEN_RESOURCE_DIR_NAME
+                )
+                expected_qwen_dir_name = f"{_QWEN_RESOURCE_DIR_NAME}-{expected_qwen_fingerprint}"
                 self._bundled_upgrade.replace("bundled-plugin", expected_todo_dir_name, None)
+                self._bundled_upgrade.replace("bundled-plugin", expected_qwen_dir_name, None)
             with timing.phase("preparation-total", summary=True):
                 with timing.phase("environment-preparation"):
                     environment = self._get_env()
@@ -4797,8 +4808,12 @@ class WindowsSetup:
                                 "The desktop did not confirm bundled plugin preparation"
                             )
                         todo_receipt = plugin_receipts[0].get("microclawTodos")
+                        qwen_receipt = plugin_receipts[0].get("openclawQwen")
                         expected_todo_root = (
                             self._bundled_upgrade.state / "bundled-plugins" / expected_todo_dir_name
+                        )
+                        expected_qwen_root = (
+                            self._bundled_upgrade.state / "bundled-plugins" / expected_qwen_dir_name
                         )
                         if (
                             not isinstance(todo_receipt, dict)
@@ -4808,6 +4823,13 @@ class WindowsSetup:
                             or not isinstance(todo_receipt.get("runtimeRoot"), str)
                             or Path(todo_receipt["runtimeRoot"]).resolve()
                             != expected_todo_root.resolve()
+                            or not isinstance(qwen_receipt, dict)
+                            or qwen_receipt.get("id") != _QWEN_PLUGIN_ID
+                            or qwen_receipt.get("hostVersion") != OPENCLAW_TARGET_VERSION
+                            or qwen_receipt.get("fingerprint") != expected_qwen_fingerprint
+                            or not isinstance(qwen_receipt.get("runtimeRoot"), str)
+                            or Path(qwen_receipt["runtimeRoot"]).resolve()
+                            != expected_qwen_root.resolve()
                             or not self._bundled_plugins_match(
                                 resources, self._bundled_upgrade.state
                             )
@@ -4838,6 +4860,7 @@ class WindowsSetup:
                         self._sync_bundled_plugin_load_paths(
                             self._bundled_upgrade.state,
                             expected_todo_root,
+                            expected_qwen_root,
                         )
                     self._desktop_runtime_root = runtime_root
         except (
@@ -5113,6 +5136,112 @@ class WindowsSetup:
             )
         return digest.hexdigest()
 
+    @classmethod
+    def _verify_qwen_plugin_source(cls, source: Path) -> str:
+        plain_path(source)
+        if not source.is_dir():
+            raise ValueError("Invalid Qwen provider plugin bundle")
+        manifest_path = source / _QWEN_PLUGIN_MANIFEST
+        manifest_meta = manifest_path.lstat()
+        if not stat.S_ISREG(manifest_meta.st_mode) or manifest_path.is_symlink():
+            raise ValueError("Invalid Qwen runtime manifest")
+        manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+        if (
+            not isinstance(manifest, dict)
+            or manifest.get("contract") != _QWEN_PLUGIN_CONTRACT
+            or manifest.get("packageName") != _QWEN_PLUGIN_PACKAGE
+            or manifest.get("pluginId") != _QWEN_PLUGIN_ID
+            or not isinstance(manifest.get("packageVersion"), str)
+            or not manifest["packageVersion"]
+            or manifest.get("hostVersion") != OPENCLAW_TARGET_VERSION
+            or not isinstance(manifest.get("treeSha256"), str)
+            or re.fullmatch(r"[a-f0-9]{64}", manifest["treeSha256"]) is None
+            or not isinstance(manifest.get("files"), list)
+            or not manifest["files"]
+        ):
+            raise ValueError(
+                "The installer requires a reviewed Qwen plugin bundle for the target OpenClaw"
+            )
+        recorded_files: list[tuple[str, int, str]] = []
+        seen: set[str] = set()
+        for entry in manifest["files"]:
+            if not isinstance(entry, dict):
+                raise ValueError("Invalid Qwen manifest file entry")
+            rel = entry.get("path")
+            size = entry.get("size")
+            file_hash = entry.get("sha256")
+            if (
+                not isinstance(rel, str)
+                or not rel
+                or "\\" in rel
+                or rel.startswith("/")
+                or any(part in ("", ".", "..") for part in rel.split("/"))
+                or not isinstance(size, int)
+                or isinstance(size, bool)
+                or size < 0
+                or not isinstance(file_hash, str)
+                or re.fullmatch(r"[a-f0-9]{64}", file_hash) is None
+                or rel in seen
+            ):
+                raise ValueError("Invalid Qwen manifest file metadata")
+            seen.add(rel)
+            recorded_files.append((rel, size, file_hash))
+        expected_tree = hashlib.sha256(
+            "\n".join(
+                f"{rel}|{size}|{file_hash}" for rel, size, file_hash in recorded_files
+            ).encode("utf-8")
+        ).hexdigest()
+        if expected_tree != manifest["treeSha256"]:
+            raise ValueError("Qwen runtime tree digest mismatch")
+
+        actual_files: list[str] = []
+
+        def visit(directory: Path) -> None:
+            for item in directory.iterdir():
+                rel = item.relative_to(source).as_posix()
+                if rel == _QWEN_PLUGIN_MANIFEST:
+                    continue
+                meta = item.lstat()
+                if item.is_symlink():
+                    raise ValueError(f"Qwen bundle must not contain links: {rel}")
+                if stat.S_ISDIR(meta.st_mode):
+                    visit(item)
+                elif stat.S_ISREG(meta.st_mode) and meta.st_nlink == 1:
+                    actual_files.append(rel)
+                else:
+                    raise ValueError(f"Qwen bundle contains unsupported entry: {rel}")
+
+        visit(source)
+        if sorted(actual_files) != sorted(seen):
+            raise ValueError("Qwen bundle file tree does not match its manifest")
+        for rel, size, file_hash in recorded_files:
+            file_path = source.joinpath(*rel.split("/"))
+            data = file_path.read_bytes()
+            if len(data) != size or hashlib.sha256(data).hexdigest() != file_hash:
+                raise ValueError(f"Qwen bundle file integrity failed: {rel}")
+
+        pkg = json.loads((source / "package.json").read_text(encoding="utf-8"))
+        plugin_manifest = json.loads((source / "openclaw.plugin.json").read_text(encoding="utf-8"))
+        openclaw_meta = pkg.get("openclaw", {}) if isinstance(pkg, dict) else {}
+        runtime_extensions = (
+            openclaw_meta.get("runtimeExtensions") if isinstance(openclaw_meta, dict) else None
+        )
+        extensions = openclaw_meta.get("extensions") if isinstance(openclaw_meta, dict) else None
+        has_entry = (
+            isinstance(runtime_extensions, list) and "./dist/index.js" in runtime_extensions
+        ) or (isinstance(extensions, list) and "./dist/index.js" in extensions)
+        if (
+            not isinstance(pkg, dict)
+            or not isinstance(plugin_manifest, dict)
+            or pkg.get("name") != _QWEN_PLUGIN_PACKAGE
+            or pkg.get("version") != manifest["packageVersion"]
+            or plugin_manifest.get("id") != _QWEN_PLUGIN_ID
+            or not has_entry
+            or not (source / "dist" / "index.js").is_file()
+        ):
+            raise ValueError("Qwen bundle package identity is invalid")
+        return manifest["treeSha256"]
+
     def _bundled_plugins_match(self, resources: Path, state_dir: Path) -> bool:
         try:
             todo_source = resources / _TODO_PLUGIN_ID
@@ -5133,7 +5262,17 @@ class WindowsSetup:
                     or file_path.read_bytes() != (todo_source / name).read_bytes()
                 ):
                     return False
-            return True
+
+            qwen_source = resources / _QWEN_RESOURCE_DIR_NAME
+            expected_qwen_fp = self._verify_qwen_plugin_source(qwen_source)
+            installed_qwen = (
+                state_dir / "bundled-plugins" / f"{_QWEN_RESOURCE_DIR_NAME}-{expected_qwen_fp}"
+            )
+            if self._verify_qwen_plugin_source(installed_qwen) != expected_qwen_fp:
+                return False
+            return (installed_qwen / _QWEN_PLUGIN_MANIFEST).read_bytes() == (
+                qwen_source / _QWEN_PLUGIN_MANIFEST
+            ).read_bytes()
         except (OSError, ValueError, KeyError, TypeError) as error:
             self.log.info(f"  内置插件完整性检查失败: {error}")
             return False
@@ -5142,6 +5281,7 @@ class WindowsSetup:
         self,
         state_dir: Path,
         todo_root: Path,
+        qwen_root: Path,
     ) -> bool:
         config_path = state_dir / "openclaw.json"
         if not config_path.exists():
@@ -5177,6 +5317,7 @@ class WindowsSetup:
             os.path.normpath(os.path.abspath(str(state_dir / "bundled-plugins")))
         )
         todo_target = str(todo_root)
+        qwen_target = str(qwen_root)
 
         def is_managed_todo_path(candidate: str) -> bool:
             if not (os.path.isabs(candidate) or ntpath.isabs(candidate)):
@@ -5188,13 +5329,28 @@ class WindowsSetup:
                 and _TODO_PLUGIN_DIR_RE.fullmatch(base) is not None
             )
 
+        def is_managed_qwen_path(candidate: str) -> bool:
+            if not (os.path.isabs(candidate) or ntpath.isabs(candidate)):
+                return False
+            normalized = os.path.normpath(os.path.abspath(candidate))
+            parent, base = os.path.split(normalized)
+            return (
+                os.path.normcase(parent) == bundled_parent_norm
+                and _QWEN_PLUGIN_DIR_RE.fullmatch(base) is not None
+            )
+
         updated_paths: list[str] = []
         seen_todo = False
+        seen_qwen = False
         for item in existing_paths or []:
             if is_managed_todo_path(item):
                 if not seen_todo:
                     updated_paths.append(todo_target)
                     seen_todo = True
+            elif is_managed_qwen_path(item):
+                if not seen_qwen:
+                    updated_paths.append(qwen_target)
+                    seen_qwen = True
             else:
                 updated_paths.append(item)
 
@@ -5211,6 +5367,9 @@ class WindowsSetup:
         if is_explicitly_enabled(_TODO_PLUGIN_ID) and not seen_todo:
             updated_paths.append(todo_target)
             seen_todo = True
+        if is_explicitly_enabled(_QWEN_PLUGIN_ID) and not seen_qwen:
+            updated_paths.append(qwen_target)
+            seen_qwen = True
 
         if existing_paths is None and not updated_paths:
             return False
@@ -5234,6 +5393,10 @@ class WindowsSetup:
         expected_todo_dir = (
             f"{_TODO_PLUGIN_ID}-{self._verify_todo_plugin_source(resources / _TODO_PLUGIN_ID)}"
         )
+        expected_qwen_dir = (
+            f"{_QWEN_RESOURCE_DIR_NAME}-"
+            f"{self._verify_qwen_plugin_source(resources / _QWEN_RESOURCE_DIR_NAME)}"
+        )
         bundled_parent_norm = os.path.normcase(
             os.path.normpath(os.path.abspath(str(state_dir / "bundled-plugins")))
         )
@@ -5249,6 +5412,14 @@ class WindowsSetup:
             ):
                 raise ValueError(
                     "OpenClaw configuration still references an outdated bundled Todo plugin"
+                )
+            if (
+                os.path.normcase(parent) == bundled_parent_norm
+                and _QWEN_PLUGIN_DIR_RE.fullmatch(base) is not None
+                and base != expected_qwen_dir
+            ):
+                raise ValueError(
+                    "OpenClaw configuration still references an outdated bundled Qwen plugin"
                 )
 
     @staticmethod

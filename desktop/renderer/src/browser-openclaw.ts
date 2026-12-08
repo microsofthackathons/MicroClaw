@@ -352,6 +352,7 @@ export function createBrowserOpenClawMock(): OpenClawAPI {
         onEvent: noopSub,
       },
       discoverModels: async () => ({ ok: false, error: "unavailable" }),
+      getDefaultCapabilities: async () => null,
       registerCatalogModel: async () => {
         throw new Error("Model registration requires the desktop Gateway");
       },

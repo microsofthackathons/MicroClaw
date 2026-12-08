@@ -355,6 +355,10 @@ contextBridge.exposeInMainWorld("openclaw", {
       reasoningEffort?: string;
     }) => ipcRenderer.invoke("model:test-connection", params),
     applyConfig: (input: ModelConfigUpdate) => ipcRenderer.invoke("model:apply-config", input),
+    getDefaultCapabilities: (modelRef?: string) =>
+      ipcRenderer.invoke("model:get-default-capabilities", modelRef) as Promise<
+        import("./default-model-params-types").DefaultModelCapabilities | null
+      >,
     prepareGitHubCopilot: () => ipcRenderer.invoke("model:github-copilot:prepare"),
     startGitHubCopilotLogin: () => ipcRenderer.invoke("model:github-copilot:start-login"),
     getGitHubCopilotLoginSession: () => ipcRenderer.invoke("model:github-copilot:login-session"),

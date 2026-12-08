@@ -69,18 +69,35 @@ async function readCloudProviderDiskState(root, providerKey) {
       ? parsed.agents.defaults.model
       : (parsed?.agents?.defaults?.model?.primary ?? null);
   const providerConfig = parsed?.models?.providers?.[providerKey] ?? null;
-  const models = Array.isArray(providerConfig?.models)
-    ? providerConfig.models
-        .map((entry) => (typeof entry?.id === "string" ? entry.id : null))
-        .filter(Boolean)
-    : [];
+  const rawModels = Array.isArray(providerConfig?.models) ? providerConfig.models : [];
+  const models = rawModels
+    .map((entry) => (typeof entry?.id === "string" ? entry.id : null))
+    .filter(Boolean);
+  const primaryModelId =
+    typeof primary === "string" && primary.startsWith(`${providerKey}/`)
+      ? primary.slice(providerKey.length + 1)
+      : null;
+  const primaryModelEntry = primaryModelId
+    ? (rawModels.find(
+        (entry) =>
+          typeof entry?.id === "string" && entry.id.toLowerCase() === primaryModelId.toLowerCase(),
+      ) ?? null)
+    : null;
+  const primaryThinking =
+    typeof primary === "string"
+      ? (parsed?.agents?.defaults?.models?.[primary]?.params?.thinking ?? null)
+      : null;
   return {
     primary,
     hasProviderConfig: Boolean(providerConfig),
+    api: typeof providerConfig?.api === "string" ? providerConfig.api : null,
     baseUrl: typeof providerConfig?.baseUrl === "string" ? providerConfig.baseUrl : null,
     hasApiKey:
       typeof providerConfig?.apiKey === "string" && providerConfig.apiKey.trim().length > 0,
     configuredModelIds: models,
+    primaryThinking: typeof primaryThinking === "string" ? primaryThinking : null,
+    primaryContextTokens:
+      typeof primaryModelEntry?.contextTokens === "number" ? primaryModelEntry.contextTokens : null,
   };
 }
 
@@ -828,15 +845,59 @@ export async function executeCloudModelLifecycle(
       .replace(/\s+/g, " ")
       .trim();
     const afterSelectDisk = await readCloudProviderDiskState(root, providerKey);
+
+    // 4b. Verify automatic Gateway capabilities (thinking levels & native context window)
+    // without exposing extra tuning controls in Settings UI.
+    const capabilities = await page
+      .evaluate((ref) => window.openclaw.model.getDefaultCapabilities(ref), chosenModelRef)
+      .catch(() => null);
+    const exposedThinkingLevels = Array.isArray(capabilities?.thinkingLevels)
+      ? capabilities.thinkingLevels.map((level) => level.id)
+      : [];
+    const extraControlsHidden = await page.evaluate(
+      () =>
+        !document.querySelector('[data-testid="default-thinking-select"]') &&
+        !document.querySelector('[data-testid="default-context-select"]') &&
+        !document.querySelector('[data-testid="default-context-readonly"]'),
+    );
+
+    const defaultCardAudit = await auditSurfaceUx(
+      page,
+      "default-model-selected",
+      ".default-model-card",
+      '[data-testid="default-model-picker"]',
+      { inline: true },
+    );
+    uxAudits.push(defaultCardAudit);
+
+    const defaultModelParams = {
+      ok:
+        Boolean(capabilities?.live) &&
+        capabilities?.contextMode === "budget" &&
+        typeof capabilities?.nativeContextWindow === "number" &&
+        capabilities.nativeContextWindow >= 128_000 &&
+        extraControlsHidden &&
+        defaultCardAudit.untranslatedKeys.length === 0,
+      live: Boolean(capabilities?.live),
+      canConfigureThinking: Boolean(capabilities?.canConfigureThinking),
+      exposedThinkingLevels,
+      thinkingDefault: capabilities?.thinkingDefault ?? null,
+      contextMode: capabilities?.contextMode ?? null,
+      nativeContextWindow: capabilities?.nativeContextWindow ?? null,
+      extraControlsHidden,
+    };
+
     const selectOk =
       afterSelectDisk.primary === chosenModelRef &&
       afterSelectDisk.hasProviderConfig === true &&
-      !/切换中/.test(pickerLabelAfterSelect);
+      !/切换中/.test(pickerLabelAfterSelect) &&
+      defaultModelParams.ok;
 
     await safeCapture(page, "default-model-selected", {
       chosenModelRef,
       pickerLabelAfterSelect,
       discoveredCount: choices.length,
+      defaultModelParams,
     });
     await checkpoint("default-model-selected", {
       ok: selectOk,
@@ -845,6 +906,7 @@ export async function executeCloudModelLifecycle(
       pickerLabel: pickerLabelAfterSelect,
       discoveredModelCount: choices.length,
       discoveredSampleModels: choices.slice(0, 10).map((c) => c.modelRef),
+      defaultModelParams,
       cascadeHoverSelfClosed,
       cascadeMenuDiag: diagWhenOpen,
     });

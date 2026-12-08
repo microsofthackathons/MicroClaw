@@ -4,6 +4,8 @@ import { includeInRestrictedPluginAllowlist } from "./plugin-allowlist";
 type JsonObject = Record<string, unknown>;
 
 const GITHUB_COPILOT_PROVIDER = "github-copilot";
+const MINIMAX_PROVIDER = "minimax";
+const BUNDLED_MODEL_PROVIDER_PLUGINS = [GITHUB_COPILOT_PROVIDER, MINIMAX_PROVIDER] as const;
 
 function asJsonObject(value: unknown): JsonObject | undefined {
   return typeof value === "object" && value !== null && !Array.isArray(value)
@@ -26,18 +28,15 @@ export function getSelectedModelProviderPluginIds(config: JsonObject): string[] 
       ...(Array.isArray(modelConfig?.fallbacks) ? modelConfig.fallbacks : []),
     ];
   });
-  return models.some(
-    (model) => typeof model === "string" && model.startsWith(`${GITHUB_COPILOT_PROVIDER}/`),
-  )
-    ? [GITHUB_COPILOT_PROVIDER]
-    : [];
+  const providers = asJsonObject(asJsonObject(config.models)?.providers);
+  return BUNDLED_MODEL_PROVIDER_PLUGINS.filter(
+    (pluginId) =>
+      models.some((model) => typeof model === "string" && model.startsWith(`${pluginId}/`)) ||
+      (pluginId === MINIMAX_PROVIDER && Boolean(providers && Object.hasOwn(providers, pluginId))),
+  );
 }
 
-/**
- * Enable the bundled GitHub Copilot provider plugin.
- * Returns true when the config was changed.
- */
-export function ensureGitHubCopilotProviderPlugin(config: JsonObject): boolean {
+function ensureBundledModelProviderPlugin(config: JsonObject, pluginId: string): boolean {
   let changed = false;
   let plugins = asJsonObject(config.plugins);
   if (!plugins) {
@@ -53,30 +52,43 @@ export function ensureGitHubCopilotProviderPlugin(config: JsonObject): boolean {
     changed = true;
   }
 
-  let copilotEntry = asJsonObject(entries[GITHUB_COPILOT_PROVIDER]);
-  if (!copilotEntry) {
-    copilotEntry = {};
-    entries[GITHUB_COPILOT_PROVIDER] = copilotEntry;
+  let entry = asJsonObject(entries[pluginId]);
+  if (!entry) {
+    entry = {};
+    entries[pluginId] = entry;
     changed = true;
   }
-  if (copilotEntry.enabled !== true) {
-    copilotEntry.enabled = true;
+  if (entry.enabled !== true) {
+    entry.enabled = true;
     changed = true;
   }
 
-  if (includeInRestrictedPluginAllowlist(plugins, GITHUB_COPILOT_PROVIDER)) changed = true;
+  if (includeInRestrictedPluginAllowlist(plugins, pluginId)) changed = true;
 
-  if (Array.isArray(plugins.deny) && plugins.deny.includes(GITHUB_COPILOT_PROVIDER)) {
-    plugins.deny = plugins.deny.filter((id) => id !== GITHUB_COPILOT_PROVIDER);
+  if (Array.isArray(plugins.deny) && plugins.deny.includes(pluginId)) {
+    plugins.deny = plugins.deny.filter((id) => id !== pluginId);
     changed = true;
   }
 
   return changed;
 }
 
+/**
+ * Enable the bundled GitHub Copilot provider plugin.
+ * Returns true when the config was changed.
+ */
+export function ensureGitHubCopilotProviderPlugin(config: JsonObject): boolean {
+  return ensureBundledModelProviderPlugin(config, GITHUB_COPILOT_PROVIDER);
+}
+
 export function ensureSelectedModelProviderPlugins(config: JsonObject): boolean {
-  if (!getSelectedModelProviderPluginIds(config).includes(GITHUB_COPILOT_PROVIDER)) return false;
-  return ensureGitHubCopilotProviderPlugin(config);
+  const pluginIds = getSelectedModelProviderPluginIds(config);
+  if (!pluginIds.length) return false;
+  let changed = false;
+  for (const pluginId of pluginIds) {
+    if (ensureBundledModelProviderPlugin(config, pluginId)) changed = true;
+  }
+  return changed;
 }
 
 export function ensureEnabledPluginsAllowed(config: JsonObject): boolean {

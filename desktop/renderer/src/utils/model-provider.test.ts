@@ -10,6 +10,7 @@ import {
   removeProviderConnectionConfig,
   resolveApiValue,
   selectPrimaryModelConfig,
+  updateDefaultModelParamsConfig,
   updateModelProviderConfig,
   validateModelProviderInput,
   validateModelProviderConnectionInput,
@@ -629,6 +630,116 @@ describe("removing a provider connection", () => {
     expect(() => removeProviderConnectionConfig({}, "qwen")).toThrow(
       'Provider "qwen" is not configured',
     );
+  });
+
+  it("updates default model thinking and cloud contextTokens without mutating unrelated fields", () => {
+    const existing = {
+      models: {
+        providers: {
+          qwen: {
+            baseUrl: "https://dashscope.aliyuncs.com/compatible-mode/v1",
+            apiKey: "fixture",
+            api: "openai-completions",
+            models: [{ id: "qwen3.8-max", name: "qwen3.8-max" }],
+          },
+        },
+      },
+      agents: {
+        defaults: {
+          model: { primary: "qwen/qwen3.8-max" },
+          models: {
+            "qwen/qwen3.8-max": { alias: "max", params: { temperature: 0.3 } },
+          },
+        },
+      },
+    };
+    const original = structuredClone(existing);
+    const updated = updateDefaultModelParamsConfig(existing, {
+      modelRef: "qwen/qwen3.8-max",
+      thinkingLevel: "xhigh",
+      contextTokens: 262_144,
+    });
+    expect(updated.agents).toEqual({
+      defaults: {
+        model: { primary: "qwen/qwen3.8-max" },
+        models: {
+          "qwen/qwen3.8-max": { alias: "max", params: { temperature: 0.3, thinking: "xhigh" } },
+        },
+      },
+    });
+    expect(updated.models).toMatchObject({
+      providers: {
+        qwen: {
+          models: [{ id: "qwen3.8-max", name: "qwen3.8-max", contextTokens: 262_144 }],
+        },
+      },
+    });
+    const cleared = updateDefaultModelParamsConfig(updated, {
+      modelRef: "qwen/qwen3.8-max",
+      thinkingLevel: null,
+      contextTokens: null,
+    });
+    expect(cleared).toEqual(original);
+    expect(existing).toEqual(original);
+  });
+
+  it("updates local llama-cpp contextWindow, contextTokens, and params.contextSize together", () => {
+    const existing = {
+      models: {
+        providers: {
+          "llama-cpp": {
+            localService: { ownership: "official" },
+            models: [
+              {
+                id: "qwen3.5-4b-q4_k_m",
+                name: "Qwen3.5 4B Q4_K_M",
+                contextWindow: 65_536,
+                contextTokens: 65_536,
+                params: { modelPath: "https://modelscope.cn/...", contextSize: 65_536 },
+              },
+            ],
+          },
+        },
+      },
+      agents: { defaults: { model: { primary: "llama-cpp/qwen3.5-4b-q4_k_m" } } },
+    };
+    const updated = updateDefaultModelParamsConfig(existing, {
+      modelRef: "llama-cpp/qwen3.5-4b-q4_k_m",
+      localContextSize: 32_768,
+    });
+    expect(updated.models).toMatchObject({
+      providers: {
+        "llama-cpp": {
+          models: [
+            {
+              id: "qwen3.5-4b-q4_k_m",
+              contextWindow: 32_768,
+              contextTokens: 32_768,
+              params: { modelPath: "https://modelscope.cn/...", contextSize: 32_768 },
+            },
+          ],
+        },
+      },
+    });
+  });
+
+  it("updates GitHub Copilot thinking defaults without creating a models.providers entry", () => {
+    const existing = {
+      agents: { defaults: { model: { primary: "github-copilot/gpt-5.6-sol" } } },
+    };
+    const updated = updateDefaultModelParamsConfig(existing, {
+      modelRef: "github-copilot/gpt-5.6-sol",
+      thinkingLevel: "xhigh",
+      contextTokens: 131_072,
+    });
+    expect(updated).toEqual({
+      agents: {
+        defaults: {
+          model: { primary: "github-copilot/gpt-5.6-sol" },
+          models: { "github-copilot/gpt-5.6-sol": { params: { thinking: "xhigh" } } },
+        },
+      },
+    });
   });
 });
 

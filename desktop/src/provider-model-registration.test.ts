@@ -37,9 +37,18 @@ function fixture() {
         };
       if (method === "config.patch") {
         expect(params?.baseHash).toBe("base");
-        const patch = JSON.parse(String(params?.raw));
-        if (patch.models) config.models.providers.qwen.models = patch.models.providers.qwen.models;
-        if (patch.agents)
+        const patch = JSON.parse(String(params?.raw)) as {
+          models?: { providers?: Record<string, { models?: unknown[] }> };
+          agents?: { defaults?: { model?: { primary?: string } } };
+        };
+        if (patch.models?.providers) {
+          const providers = config.models.providers as Record<string, { models?: unknown[] }>;
+          for (const [providerId, entry] of Object.entries(patch.models.providers)) {
+            const target = providers[providerId];
+            if (target && entry?.models) target.models = entry.models;
+          }
+        }
+        if (patch.agents?.defaults?.model?.primary)
           config.agents.defaults.model.primary = patch.agents.defaults.model.primary;
         return { ok: true, config: structuredClone(config) };
       }
@@ -79,6 +88,44 @@ function fixture() {
 afterEach(() => vi.useRealTimers());
 
 describe("live provider model registration", () => {
+  it("registers MiniMax M3 models with reasoning and 1M context metadata for OpenClaw's bundled plugin", async () => {
+    const setup = fixture();
+    const providers = setup.config().models.providers as Record<string, unknown>;
+    providers.minimax = {
+      baseUrl: "https://api.minimaxi.com/anthropic",
+      apiKey: "minimax-key",
+      api: "anthropic-messages",
+      models: [],
+    };
+    setup.deps.discover.mockResolvedValue({
+      ok: true,
+      models: ["MiniMax-M3", "MiniMax-M3.1-Flash"],
+    });
+    const original = structuredClone(setup.config());
+    await expect(
+      selectDefaultModel(setup.deps, {
+        modelRef: "minimax/MiniMax-M3.1-Flash",
+        expectedConfig: original,
+      }),
+    ).resolves.toEqual({ modelRef: "minimax/MiniMax-M3.1-Flash" });
+    expect(setup.deps.discover).toHaveBeenCalledWith({
+      baseUrl: "https://api.minimaxi.com/anthropic",
+      apiKey: "minimax-key",
+      apiFormat: "anthropic",
+    });
+    const patch = JSON.parse(String(setup.request.mock.calls[1]?.[1]?.raw));
+    expect(patch.models.providers.minimax.models).toEqual([
+      {
+        id: "MiniMax-M3.1-Flash",
+        name: "MiniMax-M3.1-Flash",
+        reasoning: true,
+        input: ["text", "image"],
+        contextWindow: 1_000_000,
+        maxTokens: 131_072,
+      },
+    ]);
+  });
+
   it("registers the first model of a connection-only provider when selecting its default", async () => {
     const setup = fixture();
     setup.config().models.providers.qwen.models = [];
@@ -88,7 +135,7 @@ describe("live provider model registration", () => {
       selectDefaultModel(setup.deps, { modelRef: "qwen/live-one", expectedConfig: original }),
     ).resolves.toEqual({ modelRef: "qwen/live-one" });
     expect(setup.config().models.providers.qwen.models).toEqual([
-      { id: "live-one", name: "live-one", input: ["text"] },
+      { id: "live-one", name: "live-one" },
     ]);
     expect(setup.config().agents.defaults.model.primary).toBe("qwen/live-one");
     expect(setup.config().agents.defaults.modelPolicy).toEqual(
@@ -186,7 +233,7 @@ describe("live provider model registration", () => {
           qwen: {
             models: [
               ...f.before.models.providers.qwen.models,
-              { id: "live-one", name: "live-one", input: ["text"] },
+              { id: "live-one", name: "live-one" },
             ],
           },
         },

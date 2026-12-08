@@ -309,6 +309,8 @@ export async function createLightweightPlan(
       "connector-catalog",
       "microclaw-todos",
       "github-copilot",
+      "qwen",
+      "minimax",
       "browser",
       "parallel",
     ]);

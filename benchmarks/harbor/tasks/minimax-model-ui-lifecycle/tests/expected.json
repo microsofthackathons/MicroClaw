@@ -3,7 +3,7 @@
   "task": "minimax-model-ui-lifecycle",
   "language": "zh-CN",
   "providerKey": "minimax",
-  "expectedBaseUrl": "https://api.minimax.cn/v1",
+  "expectedBaseUrl": "https://api.minimaxi.com/anthropic",
   "requiredCheckpoints": [
     "isolated",
     "initial-clean",

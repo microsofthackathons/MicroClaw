@@ -84,21 +84,41 @@ test("chooseDiscoveredModel respects overrides, preferred flash lists, snapshots
   assert.equal(chooseDiscoveredModel([{ modelRef: "qwen/a", disabled: true }], "qwen"), null);
 });
 
-for (const [taskId, providerKey, expectedBaseUrl, sampleModelRef] of [
+for (const [taskId, providerKey, expectedBaseUrl, sampleModelRef, defaultModelParams] of [
   [
     "qwen-model-ui-lifecycle",
     "qwen",
     "https://dashscope.aliyuncs.com/compatible-mode/v1",
     "qwen/qwen3.8-flash",
+    {
+      ok: true,
+      live: true,
+      canConfigureThinking: true,
+      exposedThinkingLevels: ["off", "low", "medium", "xhigh"],
+      thinkingDefault: "xhigh",
+      contextMode: "budget",
+      nativeContextWindow: 1_000_000,
+      extraControlsHidden: true,
+    },
   ],
   [
     "minimax-model-ui-lifecycle",
     "minimax",
-    "https://api.minimax.cn/v1",
+    "https://api.minimaxi.com/anthropic",
     "minimax/MiniMax-M3.1-Flash",
+    {
+      ok: true,
+      live: true,
+      canConfigureThinking: true,
+      exposedThinkingLevels: ["low", "medium", "high", "xhigh", "max"],
+      thinkingDefault: "max",
+      contextMode: "budget",
+      nativeContextWindow: 1_000_000,
+      extraControlsHidden: true,
+    },
   ],
 ]) {
-  test(`${taskId} verifier enforces full lifecycle, zero-error gate, and modal UX critical gate`, async () => {
+  test(`${taskId} verifier enforces full lifecycle, default model params, zero-error gate, and modal UX critical gate`, async () => {
     const expected = await loadExpected(taskId);
     const valid = {
       schema: 1,
@@ -129,6 +149,7 @@ for (const [taskId, providerKey, expectedBaseUrl, sampleModelRef] of [
           ok: true,
           chosenModelRef: sampleModelRef,
           discoveredModelCount: 3,
+          defaultModelParams,
         },
         {
           name: "cloud-chat-verified",
@@ -175,6 +196,23 @@ for (const [taskId, providerKey, expectedBaseUrl, sampleModelRef] of [
       reward: 1,
       uxWarnings: [],
     });
+
+    const missingParams = structuredClone(valid);
+    missingParams.checkpoints[4].defaultModelParams.live = false;
+    assert.ok(
+      evaluateCloudModelLifecycle(missingParams, expected).failures.includes(
+        "default-model-params-proof",
+      ),
+    );
+
+    const wrongCapabilities = structuredClone(valid);
+    wrongCapabilities.checkpoints[4].defaultModelParams.exposedThinkingLevels =
+      providerKey === "qwen" ? ["off", "low"] : ["off", "low", "high"];
+    assert.ok(
+      evaluateCloudModelLifecycle(wrongCapabilities, expected).failures.includes(
+        providerKey === "qwen" ? "qwen-xhigh-capability-proof" : "minimax-m31-capability-proof",
+      ),
+    );
 
     const withUiError = structuredClone(valid);
     withUiError.checkpoints[7].errors.uiErrorCount = 1;

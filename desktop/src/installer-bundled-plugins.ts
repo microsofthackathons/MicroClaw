@@ -1,5 +1,6 @@
 import fs from "node:fs";
 import path from "node:path";
+import { prepareQwenProviderRuntime, QWEN_PLUGIN_ID } from "./qwen-provider-runtime";
 import { prepareTodoRuntime, TODO_PLUGIN_ID } from "./todos/runtime";
 
 export const INSTALLER_BUNDLED_PLUGINS_ARGUMENT = "--prepare-installer-bundled-plugins";
@@ -16,10 +17,12 @@ export interface PreparedBundledPluginReceipt {
 
 export interface InstallerBundledPluginsReceipt {
   microclawTodos: PreparedBundledPluginReceipt;
+  openclawQwen: PreparedBundledPluginReceipt;
 }
 
 export interface PrepareInstallerBundledPluginsOptions {
   todoPluginSource: string;
+  qwenPluginSource: string;
   stateDir: string;
   hostPackageDir: string;
 }
@@ -46,11 +49,23 @@ export function prepareInstallerBundledPlugins(
     throw new Error("Prepared Todo plugin directory name is invalid");
   }
 
+  const qwen = prepareQwenProviderRuntime(
+    options.qwenPluginSource,
+    options.stateDir,
+    options.hostPackageDir,
+  );
+
   return {
     microclawTodos: {
       id: TODO_PLUGIN_ID,
       runtimeRoot: todoRuntimeRoot,
       fingerprint: todoMatch[1],
+      hostVersion,
+    },
+    openclawQwen: {
+      id: QWEN_PLUGIN_ID,
+      runtimeRoot: qwen.runtimeRoot,
+      fingerprint: qwen.fingerprint,
       hostVersion,
     },
   };

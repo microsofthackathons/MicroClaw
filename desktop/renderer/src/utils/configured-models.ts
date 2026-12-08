@@ -69,6 +69,7 @@ export function readConfiguredModels(config: unknown): {
         "high",
         "xhigh",
         "adaptive",
+        "max",
       ];
       const reasoningEffort =
         efforts.find((effort) => effort === thinking) ??

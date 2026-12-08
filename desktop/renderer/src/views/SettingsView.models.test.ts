@@ -24,8 +24,8 @@ const SelectStub = defineComponent({
     '<select :value="modelValue" :disabled="disabled" @change="$emit(\'change\', $event.target.value)"><slot /></select>',
 });
 const OptionStub = defineComponent({
-  props: ["value", "label"],
-  template: '<option :value="value">{{ label }}</option>',
+  props: ["value", "label", "disabled"],
+  template: '<option :value="value" :disabled="disabled">{{ label }}</option>',
 });
 const ButtonStub = defineComponent({
   props: ["disabled"],
@@ -1263,5 +1263,47 @@ describe("SettingsView model integration", () => {
     await wrapper.get('[data-testid="add-local-model"]').trigger("click");
     await flushPromises();
     expect(wrapper.find(".local-setup-status").exists()).toBe(false);
+  });
+
+  it("keeps the default model card free of extra reasoning and context controls", async () => {
+    config.models.providers.qwen = {
+      baseUrl: "https://dashscope.aliyuncs.com/compatible-mode/v1",
+      apiKey: "fixture-key",
+      api: "openai-completions",
+      models: [{ id: "qwen3.8-max", name: "qwen3.8-max" }],
+    };
+    config.agents.defaults.model.primary = "qwen/qwen3.8-max";
+    window.openclaw.model.discoverModels = vi
+      .fn()
+      .mockResolvedValue({ ok: true, models: ["qwen3.8-max"] });
+
+    const { wrapper } = await open();
+    expect(wrapper.find('[data-testid="default-thinking-select"]').exists()).toBe(false);
+    expect(wrapper.find('[data-testid="default-context-select"]').exists()).toBe(false);
+    expect(wrapper.find('[data-testid="default-context-readonly"]').exists()).toBe(false);
+  });
+
+  it("upgrades legacy MiniMax OpenAI connection URL to Anthropic when reopening connection editor", async () => {
+    config.models.providers.minimax = {
+      baseUrl: "https://api.minimax.cn/v1",
+      apiKey: "minimax-key",
+      api: "openai-completions",
+      models: [],
+    };
+    window.openclaw.model.discoverModels = vi
+      .fn()
+      .mockResolvedValue({ ok: true, models: ["MiniMax-M3", "MiniMax-M3.1-Flash"] });
+    const { wrapper } = await open();
+    await wrapper
+      .get('[data-provider="minimax"] [data-testid="manage-provider-minimax"]')
+      .trigger("click");
+    await flushPromises();
+    expect(wrapper.getComponent(ModelSetupDialog).props("currentProvider")).toMatchObject({
+      familyId: "minimax",
+      providerKey: "minimax",
+      baseUrl: "https://api.minimaxi.com/anthropic",
+      apiFormat: "anthropic",
+      apiKey: "minimax-key",
+    });
   });
 });

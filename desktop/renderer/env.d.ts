@@ -393,6 +393,9 @@ interface OpenClawAPI {
   };
   model: {
     applyConfig(params: import("../src/model-config-application").ModelConfigUpdate): Promise<void>;
+    getDefaultCapabilities(
+      modelRef?: string,
+    ): Promise<import("../src/default-model-params-types").DefaultModelCapabilities | null>;
     selectDefault(
       params: import("../src/default-model-selection").DefaultModelSelection,
     ): Promise<{ modelRef: string }>;

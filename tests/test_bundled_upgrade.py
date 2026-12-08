@@ -390,20 +390,25 @@ class BundledUpgradeTests(unittest.TestCase):
         self.assertEqual((plugin / "dist/index.js").read_text(), "old-plugin")
         self.assertEqual((plugin / "package.json").read_text(), '{"version":"old"}')
 
-    def test_failed_migration_removes_new_bundled_todo_plugin_and_keeps_previous(self):
+    def test_failed_migration_removes_new_bundled_plugins_and_keeps_previous(self):
         tx = self.transaction()
         self.snapshot(tx)
         old_todo = self.state / f"bundled-plugins/microclaw-todos-{'1' * 64}"
         new_todo_name = f"microclaw-todos-{'2' * 64}"
         new_todo = self.state / "bundled-plugins" / new_todo_name
+        new_qwen_name = f"openclaw-qwen-{'4' * 64}"
+        new_qwen = self.state / "bundled-plugins" / new_qwen_name
         self.write(old_todo / "package.json", '{"peerDependencies":{"openclaw":"2026.10.10"}}')
 
         tx.replace("bundled-plugin", new_todo_name, None)
+        tx.replace("bundled-plugin", new_qwen_name, None)
         self.write(new_todo / "package.json", '{"peerDependencies":{"openclaw":"2026.11.13"}}')
+        self.write(new_qwen / "package.json", '{"name":"@openclaw/qwen-provider"}')
 
         tx.rollback()
         self.assertTrue(old_todo.is_dir())
         self.assertFalse(new_todo.exists())
+        self.assertFalse(new_qwen.exists())
 
     def test_commit_cleans_up_previous_bundled_todo_backup(self):
         tx = self.transaction()
@@ -421,7 +426,14 @@ class BundledUpgradeTests(unittest.TestCase):
     def test_unrecognized_bundled_plugin_targets_are_refused(self):
         tx = self.transaction()
         self.snapshot(tx)
-        for name in ("../evil", "microclaw-todos", "microclaw-todos-short", "other-plugin"):
+        for name in (
+            "../evil",
+            "microclaw-todos",
+            "microclaw-todos-short",
+            "openclaw-qwen",
+            "openclaw-qwen-short",
+            "other-plugin",
+        ):
             with self.subTest(name=name), self.assertRaises(ValueError):
                 tx.replace("bundled-plugin", name, None)
 

@@ -142,6 +142,7 @@ def stage_paths(root, stage):
                     "desktop/renderer/dist",
                     "desktop/release",
                     "desktop/resources/llama-cpp",
+                    "desktop/resources/openclaw-qwen",
                     "desktop/native/build",
                     "desktop/studio-backend",
                     "desktop/logs",

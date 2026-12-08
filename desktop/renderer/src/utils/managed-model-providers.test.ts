@@ -7,10 +7,12 @@ describe("MANAGED_MODEL_PROVIDERS", () => {
     expect(provider?.signupUrl).toBe("https://click.qianwenai.com/m/20000000741/");
   });
 
-  it("opens the MiniMax console plan page for API key signup", () => {
+  it("opens the MiniMax console plan page and uses OpenClaw's Anthropic endpoint", () => {
     const provider = MANAGED_MODEL_PROVIDERS.find((entry) => entry.id === "minimax");
     expect(provider?.signupUrl).toBe("https://platform.minimax.cn/console/plan");
-    expect(provider?.baseUrl).toBe("https://api.minimax.cn/v1");
+    expect(provider?.baseUrl).toBe("https://api.minimaxi.com/anthropic");
+    expect(provider?.apiFormat).toBe("anthropic");
+    expect(provider?.models.map((model) => model.id)).toEqual(["MiniMax-M3", "MiniMax-M3.1-Flash"]);
   });
 
   it("contains valid, unique provider and model definitions", () => {

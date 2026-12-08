@@ -117,6 +117,12 @@ import { BackgroundUsageLedger } from "./background-usage-ledger";
 import { queryAccountedUsage } from "./usage-service";
 import { UsageSnapshotCache } from "./usage-snapshot-cache";
 import {
+  ensureDefaultQwenPlugin,
+  prepareQwenProviderRuntime,
+  qwenPluginAllowed,
+  resolveBundledQwenPluginRoot,
+} from "./qwen-provider-runtime";
+import {
   prepareChatAttachments,
   prepareClipboardImageAttachments,
   validateChatAttachments,
@@ -175,6 +181,8 @@ import {
 } from "./model-connection";
 import { assertModelConfigUnchanged, getPrimaryModel, hasConfiguredModel } from "./model-setup";
 import { parseDefaultModelSelection, selectDefaultModel } from "./default-model-selection";
+import { resolveDefaultModelCapabilities } from "./default-model-params";
+import { readLocalModelHardware } from "./local-model-hardware";
 import { createProviderModelCatalog } from "./provider-model-catalog";
 import {
   registerProviderCatalogModel,
@@ -6421,6 +6429,34 @@ async function runGatewayStartup(
       }
       postSpawnChannelCheckRequired = requiresPostSpawnChannelCheck(config);
     }
+    const bundledQwenPluginRoot = resolveBundledQwenPluginRoot(
+      app.isPackaged,
+      process.resourcesPath,
+    );
+    if (!fs.existsSync(bundledQwenPluginRoot)) {
+      if (app.isPackaged) {
+        throw new Error("The packaged Qwen provider runtime resource is missing");
+      }
+      console.warn(
+        "[qwen-provider] Skipping plugin convergence because the development resource is absent",
+      );
+    } else {
+      const qwenConfig = preparedPersonas?.config ?? readConfig();
+      if (qwenConfig && qwenPluginAllowed(qwenConfig)) {
+        const prepared = prepareQwenProviderRuntime(
+          bundledQwenPluginRoot,
+          stateDir,
+          resolveOpenClawPackageDir(entryPath),
+        );
+        console.info(
+          `[qwen-provider] Runtime ${prepared.changed ? "converged" : "verified"} at version ${prepared.packageVersion} (${prepared.fingerprint})`,
+        );
+        if (ensureDefaultQwenPlugin(qwenConfig, prepared.runtimeRoot)) {
+          if (preparedPersonas) preparedPersonas.changed = true;
+          else fs.writeFileSync(getConfigPath(), JSON.stringify(qwenConfig, null, 2), "utf-8");
+        }
+      }
+    }
   } else {
     console.info("[weixin] Deferred plugin convergence because a Gateway is already running");
   }
@@ -9125,20 +9161,29 @@ function registerIpcHandlers(): void {
           : undefined;
       try {
         if (apiFormat === "anthropic") {
-          const res = await requestModelEndpoint(appendModelEndpoint(versionedBase, "messages"), {
-            method: "POST",
-            signal: AbortSignal.timeout(MODEL_CONNECTION_TEST_TIMEOUT_MS),
-            headers: {
-              "Content-Type": "application/json",
-              "x-api-key": apiKey,
-              "anthropic-version": "2023-06-01",
+          const anthropicEndpoint = new URL(versionedBase).pathname
+            .replace(/\/+$/, "")
+            .toLowerCase()
+            .endsWith("/v1")
+            ? "messages"
+            : "v1/messages";
+          const res = await requestModelEndpoint(
+            appendModelEndpoint(versionedBase, anthropicEndpoint),
+            {
+              method: "POST",
+              signal: AbortSignal.timeout(MODEL_CONNECTION_TEST_TIMEOUT_MS),
+              headers: {
+                "Content-Type": "application/json",
+                "x-api-key": apiKey,
+                "anthropic-version": "2023-06-01",
+              },
+              body: JSON.stringify({
+                model: modelName || "claude-3-haiku-20240307",
+                max_tokens: 1,
+                messages: [{ role: "user", content: "hi" }],
+              }),
             },
-            body: JSON.stringify({
-              model: modelName || "claude-3-haiku-20240307",
-              max_tokens: 1,
-              messages: [{ role: "user", content: "hi" }],
-            }),
-          });
+          );
           if (res.ok) {
             return {
               ok: true,
@@ -9258,6 +9303,18 @@ function registerIpcHandlers(): void {
       await refreshGatewayGitHubCopilotAuthStatus();
       return result;
     });
+  });
+
+  ipcMain.handle("model:get-default-capabilities", async (event, modelRef?: unknown) => {
+    assertTrustedRendererIpc(event);
+    return resolveDefaultModelCapabilities(
+      {
+        gateway: () => gwClient,
+        readConfig: () => readConfig(),
+        readHardware: () => readLocalModelHardware(),
+      },
+      modelRef,
+    );
   });
 
   ipcMain.handle("model:select-default", async (event, params: unknown) => {
@@ -9934,6 +9991,7 @@ const applicationStartup = app.whenReady().then(async () => {
               app.isPackaged,
               process.resourcesPath,
             ),
+            qwenPluginSource: resolveBundledQwenPluginRoot(app.isPackaged, process.resourcesPath),
             stateDir: getOpenClawStateDir(),
             hostPackageDir: path.join(runtimeRoot, "node_modules", "openclaw"),
           });
@@ -9947,6 +10005,7 @@ const applicationStartup = app.whenReady().then(async () => {
         if (runtimeRoot && process.argv.includes(INSTALLER_BUNDLED_PLUGINS_ARGUMENT)) {
           const bundledPlugins = prepareInstallerBundledPlugins({
             todoPluginSource: resolveTodoPluginRoot(app.isPackaged, process.resourcesPath),
+            qwenPluginSource: resolveBundledQwenPluginRoot(app.isPackaged, process.resourcesPath),
             stateDir: getOpenClawStateDir(),
             hostPackageDir: path.join(runtimeRoot, "node_modules", "openclaw"),
           });

@@ -51,6 +51,23 @@ function contains(config: unknown, providerId: string, modelId: string): boolean
   return Array.isArray(models) && models.some((model) => object(model).id === modelId);
 }
 
+function buildRegisteredModelEntry(providerId: string, modelId: string): JsonObject {
+  if (providerId === "minimax" && /^minimax-m3(?:\b|[-.])/i.test(modelId)) {
+    // OpenClaw's bundled minimax plugin keeps static metadata outside openclaw.plugin.json,
+    // so explicit entries must carry reasoning/context/maxTokens matching its onboard helper.
+    return {
+      id: modelId,
+      name: modelId,
+      reasoning: true,
+      input: ["text", "image"],
+      contextWindow: 1_000_000,
+      maxTokens: 131_072,
+    };
+  }
+  // Omit input/reasoning/contextWindow so OpenClaw merges the plugin's native metadata.
+  return { id: modelId, name: modelId };
+}
+
 export async function prepareProviderCatalogModelPatch(
   deps: Pick<Dependencies, "readConfig" | "assertMutable" | "discover">,
   modelRef: string,
@@ -66,7 +83,11 @@ export async function prepareProviderCatalogModelPatch(
   const saved = provider(expectedConfig, providerId);
   if (typeof saved.baseUrl !== "string" || typeof saved.apiKey !== "string")
     throw new Error("Configure this provider's endpoint and API key before selecting a model");
-  const result = await deps.discover({ baseUrl: saved.baseUrl, apiKey: saved.apiKey });
+  const result = await deps.discover({
+    baseUrl: saved.baseUrl,
+    apiKey: saved.apiKey,
+    ...(saved.api === "anthropic-messages" ? { apiFormat: "anthropic" as const } : {}),
+  });
   deps.assertMutable();
   assertModelConfigUnchanged(expectedConfig, deps.readConfig());
   if (!result.ok) throw new Error(`Could not load the provider model catalog (${result.error})`);
@@ -76,7 +97,7 @@ export async function prepareProviderCatalogModelPatch(
   return {
     models: {
       providers: {
-        [providerId]: { models: [...existing, { id: modelId, name: modelId, input: ["text"] }] },
+        [providerId]: { models: [...existing, buildRegisteredModelEntry(providerId, modelId)] },
       },
     },
   };
