@@ -12,6 +12,7 @@ const actions = [
   "provider-save",
   "provider-remove",
   "model-remove",
+  "model-defaults",
   "copilot-prepare",
   "copilot-save",
   "copilot-disconnect",

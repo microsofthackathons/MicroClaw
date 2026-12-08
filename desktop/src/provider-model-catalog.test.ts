@@ -78,6 +78,34 @@ describe("provider model catalog", () => {
     );
   });
 
+  it("uses x-api-key and /v1/models for Anthropic-compatible provider endpoints", async () => {
+    const server = createServer((request, response) => {
+      expect(request.method).toBe("GET");
+      expect(request.url).toBe("/anthropic/v1/models");
+      expect(request.headers["x-api-key"]).toBe("minimax-key");
+      expect(request.headers["anthropic-version"]).toBe("2023-06-01");
+      expect(request.headers.authorization).toBeUndefined();
+      response.end(JSON.stringify({ data: [{ id: "MiniMax-M3" }, { id: "MiniMax-M3.1-Flash" }] }));
+    });
+    await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+    const address = server.address();
+    if (!address || typeof address === "string") throw new Error("No test port");
+    try {
+      expect(
+        await discoverProviderModels(
+          {
+            baseUrl: `http://127.0.0.1:${address.port}/anthropic`,
+            apiKey: "minimax-key",
+          },
+          {},
+        ),
+      ).toEqual({ ok: true, models: ["MiniMax-M3", "MiniMax-M3.1-Flash"] });
+    } finally {
+      server.closeAllConnections();
+      await new Promise<void>((resolve) => server.close(() => resolve()));
+    }
+  });
+
   it("refuses masked keys and invalid endpoints before contacting a provider", async () => {
     expect(
       await discoverProviderModels({ baseUrl: "https://example.com", apiKey: "sk-*****" }, {}),

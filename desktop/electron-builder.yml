@@ -61,6 +61,8 @@ extraResources:
       - openclaw.plugin.json
       - index.mjs
       - store.mjs
+  - from: resources/openclaw-qwen/
+    to: openclaw-qwen/
   - from: ../scripts/windows/npm-registry.ps1
     to: npm-registry.ps1
   - from: resources/npm-registry.json

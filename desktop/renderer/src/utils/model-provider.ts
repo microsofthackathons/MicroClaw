@@ -9,7 +9,8 @@ export type ModelReasoningEffort =
   | "medium"
   | "high"
   | "xhigh"
-  | "adaptive";
+  | "adaptive"
+  | "max";
 
 export interface ModelProviderConnectionInput {
   providerKey: string;
@@ -227,8 +228,15 @@ function writeProviderModel(
     id: modelName,
     name: options.displayName.trim() || modelName,
   };
-  if (input.apiFormat === "anthropic") delete model.input;
-  else model.input = normalizeModelInput(input.input);
+  const isMinimaxM3 = providerKey === "minimax" && /^minimax-m3(?:\b|[-.])/i.test(modelName);
+  if (input.apiFormat === "anthropic" && !isMinimaxM3) delete model.input;
+  else
+    model.input = normalizeModelInput(input.input ?? (isMinimaxM3 ? ["text", "image"] : undefined));
+  if (isMinimaxM3) {
+    if (model.reasoning === undefined) model.reasoning = true;
+    if (model.contextWindow === undefined) model.contextWindow = 1_000_000;
+    if (model.maxTokens === undefined) model.maxTokens = 131_072;
+  }
   if (options.reasoningEffort) {
     if (options.reasoningEffort === "off") delete model.reasoning;
     else model.reasoning = true;
@@ -368,6 +376,128 @@ export function selectPrimaryModelConfig(
       ...existingAgents,
       defaults: nextDefaults,
     },
+  };
+}
+
+export interface DefaultModelParamsUpdate {
+  modelRef: string;
+  /** string sets agents.defaults.models[ref].params.thinking; null restores model default; undefined leaves unchanged. */
+  thinkingLevel?: ModelReasoningEffort | null;
+  /** Positive integer sets models.providers[p].models[id].contextTokens; null clears override; undefined leaves unchanged. */
+  contextTokens?: number | null;
+  /** Positive integer updates llama-cpp contextWindow, contextTokens, and params.contextSize; undefined leaves unchanged. */
+  localContextSize?: number;
+}
+
+export function updateDefaultModelParamsConfig(
+  existing: JsonObject,
+  update: DefaultModelParamsUpdate,
+): JsonObject {
+  const modelRef = update.modelRef.trim();
+  const slash = modelRef.indexOf("/");
+  if (slash <= 0 || slash === modelRef.length - 1) {
+    throw new Error(`Invalid model reference "${update.modelRef}"`);
+  }
+  const providerKey = modelRef.slice(0, slash);
+  const modelId = modelRef.slice(slash + 1);
+
+  let nextAgents = existing.agents;
+  if (update.thinkingLevel !== undefined) {
+    const existingAgents = asJsonObject(existing.agents);
+    const existingDefaults = asJsonObject(existingAgents.defaults);
+    const existingModelDefaults = asJsonObject(existingDefaults.models);
+    const hadEntry = Object.hasOwn(existingModelDefaults, modelRef);
+    const currentEntry = { ...asJsonObject(existingModelDefaults[modelRef]) };
+    const params = { ...asJsonObject(currentEntry.params) };
+    if (update.thinkingLevel === null) {
+      delete params.thinking;
+    } else {
+      params.thinking = update.thinkingLevel;
+    }
+    if (Object.keys(params).length > 0) currentEntry.params = params;
+    else delete currentEntry.params;
+
+    const nextModelDefaults = { ...existingModelDefaults };
+    if (Object.keys(currentEntry).length > 0 || hadEntry) {
+      nextModelDefaults[modelRef] = currentEntry;
+    } else {
+      delete nextModelDefaults[modelRef];
+    }
+
+    const nextDefaults: JsonObject = { ...existingDefaults };
+    if (Object.keys(nextModelDefaults).length > 0) nextDefaults.models = nextModelDefaults;
+    else delete nextDefaults.models;
+
+    nextAgents = {
+      ...existingAgents,
+      defaults: nextDefaults,
+    };
+  }
+
+  let nextModels = existing.models;
+  const wantsContextBudget = update.contextTokens !== undefined;
+  const wantsLocalContextSize = update.localContextSize !== undefined;
+  if (wantsContextBudget || wantsLocalContextSize) {
+    const existingModelsConfig = asJsonObject(existing.models);
+    const existingProviders = asJsonObject(existingModelsConfig.providers);
+    if (Object.hasOwn(existingProviders, providerKey)) {
+      const existingProvider = asJsonObject(existingProviders[providerKey]);
+      const existingProviderModels = Array.isArray(existingProvider.models)
+        ? [...existingProvider.models]
+        : [];
+      const existingIndex = existingProviderModels.findIndex(
+        (entry) =>
+          isJsonObject(entry) &&
+          typeof entry.id === "string" &&
+          entry.id.trim().toLowerCase() === modelId.toLowerCase(),
+      );
+      if (existingIndex >= 0 || wantsContextBudget) {
+        const baseModel: JsonObject =
+          existingIndex >= 0
+            ? { ...asJsonObject(existingProviderModels[existingIndex]) }
+            : { id: modelId, name: modelId };
+        if (wantsLocalContextSize && providerKey === "llama-cpp") {
+          const size = Math.floor(update.localContextSize!);
+          if (!Number.isFinite(size) || size <= 0) {
+            throw new Error("Local context size must be a positive integer");
+          }
+          baseModel.contextWindow = size;
+          baseModel.contextTokens = size;
+          baseModel.params = { ...asJsonObject(baseModel.params), contextSize: size };
+        } else if (wantsContextBudget) {
+          if (update.contextTokens === null) {
+            delete baseModel.contextTokens;
+          } else {
+            const tokens = Math.floor(update.contextTokens!);
+            if (!Number.isFinite(tokens) || tokens <= 0) {
+              throw new Error("Context token limit must be a positive integer");
+            }
+            baseModel.contextTokens = tokens;
+          }
+        }
+        if (existingIndex >= 0) {
+          existingProviderModels[existingIndex] = baseModel;
+        } else if (update.contextTokens !== null) {
+          existingProviderModels.push(baseModel);
+        }
+        nextModels = {
+          ...existingModelsConfig,
+          providers: {
+            ...existingProviders,
+            [providerKey]: {
+              ...existingProvider,
+              models: existingProviderModels,
+            },
+          },
+        };
+      }
+    }
+  }
+
+  return {
+    ...existing,
+    ...(nextModels !== undefined ? { models: nextModels } : {}),
+    ...(nextAgents !== undefined ? { agents: nextAgents } : {}),
   };
 }
 

@@ -53,6 +53,21 @@ describe("ensureSelectedModelProviderPlugins", () => {
     expect(ensureSelectedModelProviderPlugins(config)).toBe(false);
   });
 
+  it("enables the bundled MiniMax plugin when a MiniMax model or provider is configured", () => {
+    const config = {
+      models: { providers: { minimax: { baseUrl: "https://api.minimaxi.com/anthropic" } } },
+      agents: { defaults: { model: { primary: "minimax/MiniMax-M3" } } },
+      plugins: { allow: ["openclaw-weixin"] },
+    };
+
+    expect(ensureSelectedModelProviderPlugins(config)).toBe(true);
+    expect(config.plugins).toEqual({
+      allow: ["openclaw-weixin", "minimax"],
+      entries: { minimax: { enabled: true } },
+    });
+    expect(ensureSelectedModelProviderPlugins(config)).toBe(false);
+  });
+
   it("does not change plugins for models that do not need one", () => {
     const config = {
       agents: { defaults: { model: "qwen/qwen3.7-plus" } },

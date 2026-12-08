@@ -30,6 +30,48 @@ def _todo_plugin_bundle(host_version: str, extra_js: str = "") -> dict[str, str]
     }
 
 
+def _qwen_plugin_bundle(host_version: str, extra_js: str = "") -> dict[str, str]:
+    files = {
+        "package.json": json.dumps(
+            {
+                "name": "@openclaw/qwen-provider",
+                "version": "2026.11.12",
+                "openclaw": {
+                    "extensions": ["./index.ts"],
+                    "runtimeExtensions": ["./dist/index.js"],
+                },
+            }
+        ),
+        "openclaw.plugin.json": json.dumps({"id": "qwen"}),
+        "dist/index.js": f"// qwen {host_version}\n{extra_js}",
+    }
+    manifest_files = [
+        {
+            "path": relative,
+            "size": len(content.encode("utf-8")),
+            "sha256": hashlib.sha256(content.encode("utf-8")).hexdigest(),
+        }
+        for relative, content in sorted(files.items())
+    ]
+    tree_sha256 = hashlib.sha256(
+        "\n".join(f"{f['path']}|{f['size']}|{f['sha256']}" for f in manifest_files).encode("utf-8")
+    ).hexdigest()
+    return {
+        **files,
+        "microclaw-runtime.json": json.dumps(
+            {
+                "contract": "microclaw.qwen-runtime.v1",
+                "packageName": "@openclaw/qwen-provider",
+                "packageVersion": "2026.11.12",
+                "pluginId": "qwen",
+                "hostVersion": host_version,
+                "treeSha256": tree_sha256,
+                "files": manifest_files,
+            }
+        ),
+    }
+
+
 def _stage_todo_plugin(source: Path, state_dir: Path) -> tuple[Path, str]:
     fingerprint = WindowsSetup._verify_todo_plugin_source(source)
     destination = state_dir / "bundled-plugins" / f"microclaw-todos-{fingerprint}"
@@ -38,6 +80,15 @@ def _stage_todo_plugin(source: Path, state_dir: Path) -> tuple[Path, str]:
     destination.mkdir(parents=True, exist_ok=True)
     for name in ("package.json", "openclaw.plugin.json", "index.mjs", "store.mjs"):
         shutil.copy2(source / name, destination / name)
+    return destination, fingerprint
+
+
+def _stage_qwen_plugin(source: Path, state_dir: Path) -> tuple[Path, str]:
+    fingerprint = WindowsSetup._verify_qwen_plugin_source(source)
+    destination = state_dir / "bundled-plugins" / f"openclaw-qwen-{fingerprint}"
+    if destination.exists():
+        shutil.rmtree(destination)
+    shutil.copytree(source, destination)
     return destination, fingerprint
 
 
@@ -105,6 +156,8 @@ class BundledInstallerTests(unittest.TestCase):
             )
             for relative, content in _todo_plugin_bundle(OPENCLAW_TARGET_VERSION).items():
                 archive.writestr(f"resources/microclaw-todos/{relative}", content)
+            for relative, content in _qwen_plugin_bundle(OPENCLAW_TARGET_VERSION).items():
+                archive.writestr(f"resources/openclaw-qwen/{relative}", content)
         self.setup._find_local_desktop_zip = Mock(return_value=self.archive)
         self.setup._desktop_install_is_current = Mock(return_value=False)
         self.addCleanup(self.close_transaction)
@@ -151,6 +204,9 @@ class BundledInstallerTests(unittest.TestCase):
                 todo_root, todo_fp = _stage_todo_plugin(
                     self.desktop / "resources/microclaw-todos", state_dir
                 )
+                qwen_root, qwen_fp = _stage_qwen_plugin(
+                    self.desktop / "resources/openclaw-qwen", state_dir
+                )
                 lines.append(
                     "MICROCLAW_INSTALLER_BUNDLED_PLUGINS "
                     + json.dumps(
@@ -159,6 +215,12 @@ class BundledInstallerTests(unittest.TestCase):
                                 "id": "microclaw-todos",
                                 "runtimeRoot": str(todo_root),
                                 "fingerprint": todo_fp,
+                                "hostVersion": OPENCLAW_TARGET_VERSION,
+                            },
+                            "openclawQwen": {
+                                "id": "qwen",
+                                "runtimeRoot": str(qwen_root),
+                                "fingerprint": qwen_fp,
                                 "hostVersion": OPENCLAW_TARGET_VERSION,
                             },
                         }

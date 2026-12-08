@@ -149,6 +149,14 @@ const weixinPluginResult = spawnSync(
 if (weixinPluginResult.error) throw weixinPluginResult.error;
 if (weixinPluginResult.status !== 0) process.exit(weixinPluginResult.status ?? 1);
 
+const qwenPluginResult = spawnSync(
+  process.execPath,
+  [path.join(desktopDir, "scripts", "prepare-qwen-plugin-resource.mjs")],
+  { stdio: "inherit", env: registryEnv },
+);
+if (qwenPluginResult.error) throw qwenPluginResult.error;
+if (qwenPluginResult.status !== 0) process.exit(qwenPluginResult.status ?? 1);
+
 console.log(
   `[resources] Verified ${JSON.stringify(verifyOpenClawResources(resourcesDir, version))}`,
 );

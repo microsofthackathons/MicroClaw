@@ -1705,16 +1705,22 @@ const providerPrefill = computed(() => {
     const providerKey = editingProviderKey.value;
     const connection = providerCatalogInputs.value[providerKey];
     const provider = getManagedModelProvider(providerKey);
-    return connection && provider
-      ? {
-          familyId: provider.id,
-          providerKey,
-          modelName: "",
-          baseUrl: connection.baseUrl,
-          apiKey: connection.apiKey,
-          apiFormat: provider.apiFormat,
-        }
-      : null;
+    if (!connection || !provider) return null;
+    const normalizedBase = connection.baseUrl.trim().replace(/\/+$/, "").toLowerCase();
+    const upgradedBaseUrl =
+      provider.id === "minimax" &&
+      (normalizedBase === "https://api.minimax.cn/v1" ||
+        normalizedBase === "https://api.minimaxi.com/v1")
+        ? provider.baseUrl
+        : connection.baseUrl;
+    return {
+      familyId: provider.id,
+      providerKey,
+      modelName: "",
+      baseUrl: upgradedBaseUrl,
+      apiKey: connection.apiKey,
+      apiFormat: provider.apiFormat,
+    };
   }
   return {
     familyId: editingFamily.value,

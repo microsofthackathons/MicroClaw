@@ -7,8 +7,8 @@
   "scripts": {
     "dev": "concurrently -n vite,electron \"npm run dev:renderer\" \"npm run dev:electron\"",
     "dev:renderer": "cd renderer && npm run dev",
-    "dev:electron": "tsc && npm run prepare-build-info && electron .",
-    "build": "tsc && npm run prepare-build-info && cd renderer && npm run build",
+    "dev:electron": "npm run prepare-qwen-plugin-resource && tsc && npm run prepare-build-info && electron .",
+    "build": "npm run prepare-qwen-plugin-resource && tsc && npm run prepare-build-info && cd renderer && npm run build",
     "prepare-build-info": "node scripts/prepare-build-info.mjs",
     "pack": "npm run prepare-packaged-resources && npm run pack:prepared",
     "pack:prepared": "npm run build && electron-builder --win --x64 --dir",
@@ -16,6 +16,7 @@
     "dist:msix": "npm run prepare-resources && npm run build && node scripts/build-msix.mjs",
     "prepare-packaged-resources": "npm run prepare-resources",
     "prepare-weixin-plugin-resource": "node scripts/prepare-weixin-plugin-resource.mjs",
+    "prepare-qwen-plugin-resource": "node scripts/prepare-qwen-plugin-resource.mjs",
     "prepare-windows-node-resources": "node scripts/prepare-windows-node-resources.mjs --arch=x64",
     "prepare-windows-node-resources:arm64": "node scripts/prepare-windows-node-resources.mjs --arch=arm64",
     "test": "npm run test:todos && npm run test:weixin-runtime && npm run test:prepared-resources && vitest run",

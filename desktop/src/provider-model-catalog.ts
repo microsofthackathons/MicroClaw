@@ -9,6 +9,7 @@ import {
 export interface ProviderCatalogInput {
   baseUrl: string;
   apiKey: string;
+  apiFormat?: "openai-chat" | "openai-responses" | "anthropic";
 }
 
 export type ProviderCatalogError =
@@ -39,7 +40,16 @@ function prepareCatalogInput(
   if (/[*•●]|__OPENCLAW_REDACTED__/i.test(key.value)) return { ok: false, error: "maskedKey" };
   const base = prepareModelBaseUrl(params.baseUrl);
   if (!base.ok) return { ok: false, error: "endpoint" };
-  return { ok: true, input: { baseUrl: base.value, apiKey: key.value } };
+  const apiFormat =
+    params.apiFormat === "anthropic" ||
+    params.apiFormat === "openai-responses" ||
+    params.apiFormat === "openai-chat"
+      ? params.apiFormat
+      : undefined;
+  return {
+    ok: true,
+    input: { baseUrl: base.value, apiKey: key.value, ...(apiFormat ? { apiFormat } : {}) },
+  };
 }
 
 export async function discoverProviderModels(
@@ -62,7 +72,13 @@ export function createProviderModelCatalog() {
       if (entry.expiresAt <= Date.now()) entries.delete(id);
     }
     const id = createHash("sha256")
-      .update(JSON.stringify([prepared.input.baseUrl, prepared.input.apiKey]))
+      .update(
+        JSON.stringify([
+          prepared.input.baseUrl,
+          prepared.input.apiKey,
+          prepared.input.apiFormat ?? "",
+        ]),
+      )
       .digest("hex");
     const cached = entries.get(id);
     if (cached) return structuredClone(await cached.promise);
@@ -81,11 +97,45 @@ export function createProviderModelCatalog() {
   };
 }
 
+function isAnthropicCatalogInput(input: ProviderCatalogInput): boolean {
+  if (input.apiFormat === "anthropic") return true;
+  if (input.apiFormat !== undefined) return false;
+  const pathname = new URL(input.baseUrl).pathname.replace(/\/+$/, "").toLowerCase();
+  return (
+    pathname === "/anthropic" ||
+    pathname.endsWith("/anthropic") ||
+    pathname.endsWith("/anthropic/v1")
+  );
+}
+
+function buildCatalogRequest(input: ProviderCatalogInput): {
+  url: string;
+  headers: Record<string, string>;
+} {
+  if (isAnthropicCatalogInput(input)) {
+    const pathname = new URL(input.baseUrl).pathname.replace(/\/+$/, "").toLowerCase();
+    const endpoint = pathname.endsWith("/v1") ? "models" : "v1/models";
+    return {
+      url: appendModelEndpoint(input.baseUrl, endpoint),
+      headers: {
+        "x-api-key": input.apiKey,
+        "anthropic-version": "2023-06-01",
+        Accept: "application/json",
+      },
+    };
+  }
+  return {
+    url: appendModelEndpoint(input.baseUrl, "models"),
+    headers: { Authorization: `Bearer ${input.apiKey}`, Accept: "application/json" },
+  };
+}
+
 async function requestProviderModels(input: ProviderCatalogInput): Promise<ProviderCatalogResult> {
   try {
-    const result = await requestModelEndpoint(appendModelEndpoint(input.baseUrl, "models"), {
+    const request = buildCatalogRequest(input);
+    const result = await requestModelEndpoint(request.url, {
       method: "GET",
-      headers: { Authorization: `Bearer ${input.apiKey}`, Accept: "application/json" },
+      headers: request.headers,
       signal: AbortSignal.timeout(30_000),
       responseBodyLimit: 1024 * 1024,
     });

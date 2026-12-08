@@ -83,6 +83,9 @@ function createCatalog(api: Window["openclaw"]["model"]) {
         ...result.filter((model) => model.providerKey !== providerKey),
         ...catalog.models.map((id): ConfiguredModel => {
           const existing = saved.get(id);
+          const inferredFormat = /\/anthropic(?:\/v1)?\/?$/i.test(input.baseUrl)
+            ? ("anthropic" as const)
+            : (getManagedModelProvider(providerKey)?.apiFormat ?? ("openai-chat" as const));
           return (
             existing ?? {
               providerKey,
@@ -90,7 +93,7 @@ function createCatalog(api: Window["openclaw"]["model"]) {
               name: id,
               source: "managed",
               ...input,
-              apiFormat: "openai-chat",
+              apiFormat: inferredFormat,
               input: normalizeModelInput(
                 getManagedModelProvider(providerKey)?.models.find((model) => model.id === id)
                   ?.input,

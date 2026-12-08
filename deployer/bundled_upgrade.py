@@ -206,7 +206,10 @@ class BundledUpgrade:
         elif (
             kind == "bundled-plugin"
             and isinstance(name, str)
-            and re.fullmatch(r"microclaw-todos-[a-f0-9]{64}", name) is not None
+            and (
+                re.fullmatch(r"microclaw-todos-[a-f0-9]{64}", name) is not None
+                or re.fullmatch(r"openclaw-qwen-[a-f0-9]{64}", name) is not None
+            )
         ):
             live = self.state / "bundled-plugins" / name
             previous = self.backup_dir / "bundled-plugins" / name

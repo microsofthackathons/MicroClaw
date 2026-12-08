@@ -73,6 +73,31 @@ export function evaluateCloudModelLifecycle(evidence, expected) {
   ) {
     failures.push("default-model-select-proof");
   }
+  const params = selected?.defaultModelParams;
+  if (
+    !params ||
+    params.ok !== true ||
+    params.live !== true ||
+    params.contextMode !== "budget" ||
+    !(params.nativeContextWindow >= 128_000) ||
+    params.extraControlsHidden !== true
+  ) {
+    failures.push("default-model-params-proof");
+  } else {
+    const levels = Array.isArray(params.exposedThinkingLevels) ? params.exposedThinkingLevels : [];
+    if (
+      /^qwen\/qwen3\.8-(?:max|flash)(?:$|-)/i.test(selected.chosenModelRef) &&
+      !levels.includes("xhigh")
+    ) {
+      failures.push("qwen-xhigh-capability-proof");
+    }
+    if (
+      /^minimax\/MiniMax-M3\.1-Flash(?:-Preview)?$/i.test(selected.chosenModelRef) &&
+      (!levels.includes("max") || levels.includes("off"))
+    ) {
+      failures.push("minimax-m31-capability-proof");
+    }
+  }
 
   const chat = byName.get("cloud-chat-verified");
   if (
