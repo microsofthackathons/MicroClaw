@@ -595,4 +595,122 @@ describe("fixed local model first-use dialog", () => {
     expect(wrapper.find(".actions").exists()).toBe(false);
     expect(wrapper.get(".close-button").attributes("disabled")).toBeDefined();
   });
+
+  it("ticks live elapsed seconds during indeterminate runtime installation and resets across stages", async () => {
+    vi.useFakeTimers();
+    try {
+      setLocale("zh-CN");
+      const wrapper = mount(LocalModelDownloadDialog, {
+        props: { modelRef, downloadRequested: true, providerPending: true },
+        global: { stubs: { teleport: true } },
+      });
+      wrappers.push(wrapper);
+      await flushPromises();
+      expect(wrapper.find('[data-testid="local-download-elapsed"]').exists()).toBe(false);
+
+      await vi.advanceTimersByTimeAsync(12_000);
+      expect(wrapper.get('[data-testid="local-download-elapsed"]').text()).toBe("已用 12 秒");
+
+      await wrapper.setProps({ providerPending: false });
+      await flushPromises();
+      // Transitions to preparing stage with elapsed reset until at least 1s passes.
+      expect(wrapper.find('[data-testid="local-download-elapsed"]').exists()).toBe(false);
+      await vi.advanceTimersByTimeAsync(3_000);
+      expect(wrapper.get('[data-testid="local-download-elapsed"]').text()).toBe("已用 3 秒");
+
+      // Determinate download hides elapsed counter and shows segmented step badge instead.
+      listener({
+        ...active,
+        step: {
+          id: "runtime-dl",
+          type: "progress",
+          executor: "gateway",
+          message: "Downloading llama.cpp runtime… 40% (0.0/0.0 GB, 12 MB/s)",
+        },
+      });
+      await flushPromises();
+      expect(wrapper.find('[data-testid="local-download-elapsed"]').exists()).toBe(false);
+      expect(wrapper.get('[data-testid="local-download-step"]').text()).toBe("步骤 1/3");
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("renders segmented step indicator and preserves completed segments across runtime, chat, and embedding stages", async () => {
+    setLocale("zh-CN");
+    const wrapper = await open();
+
+    listener({
+      ...active,
+      step: {
+        id: "runtime-dl",
+        type: "progress",
+        executor: "gateway",
+        message: "Downloading llama.cpp runtime… 60% (0.0/0.0 GB, 15 MB/s)",
+      },
+    });
+    await flushPromises();
+    expect(wrapper.get('[data-testid="local-download-step"]').text()).toBe("步骤 1/3");
+    expect(wrapper.findAll(".progress-segment").map((seg) => seg.attributes("data-state"))).toEqual(
+      ["active", "pending", "pending"],
+    );
+
+    listener({
+      ...active,
+      step: {
+        id: "chat-dl",
+        type: "progress",
+        executor: "gateway",
+        message: "Downloading Qwen3.5 4B Q4_K_M… 35% (1.0/2.7 GB, 25 MB/s)",
+      },
+    });
+    await flushPromises();
+    expect(wrapper.get('[data-testid="local-download-step"]').text()).toBe("步骤 2/3");
+    expect(wrapper.findAll(".progress-segment").map((seg) => seg.attributes("data-state"))).toEqual(
+      ["done", "active", "pending"],
+    );
+    expect(wrapper.findAll(".progress-segment span")[0].attributes("style")).toContain(
+      "width: 100%",
+    );
+    expect(wrapper.findAll(".progress-segment span")[1].attributes("style")).toContain(
+      "width: 35%",
+    );
+
+    listener({
+      ...active,
+      step: {
+        id: "embed-dl",
+        type: "progress",
+        executor: "gateway",
+        message: "Downloading EmbeddingGemma… 80% (0.2/0.3 GB, 18 MB/s)",
+      },
+    });
+    await flushPromises();
+    expect(wrapper.get('[data-testid="local-download-step"]').text()).toBe("步骤 3/3");
+    expect(wrapper.findAll(".progress-segment").map((seg) => seg.attributes("data-state"))).toEqual(
+      ["done", "done", "active"],
+    );
+  });
+
+  it("omits segmented step indicator when only a single component needs downloading", async () => {
+    active.download = {
+      ...active.download!,
+      runtimeDiskBytes: 0,
+      embeddingBytes: 0,
+    };
+    const wrapper = await open();
+    listener({
+      ...active,
+      step: {
+        id: "chat-only",
+        type: "progress",
+        executor: "gateway",
+        message: "Downloading Qwen3.5 4B Q4_K_M… 50% (1.4/2.7 GB, 22 MB/s)",
+      },
+    });
+    await flushPromises();
+    expect(wrapper.find('[data-testid="local-download-step"]').exists()).toBe(false);
+    expect(wrapper.find(".progress-track.determinate.segmented").exists()).toBe(false);
+    expect(wrapper.find(".progress-track.determinate").exists()).toBe(true);
+  });
 });

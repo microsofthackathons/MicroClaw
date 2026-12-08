@@ -1265,7 +1265,8 @@ describe("SettingsView model integration", () => {
     expect(wrapper.find(".local-setup-status").exists()).toBe(false);
   });
 
-  it("keeps the default model card free of extra reasoning and context controls", async () => {
+  it("renders inline default thinking selector on the same row as the model picker and persists overrides", async () => {
+    setLocale("zh-CN");
     config.models.providers.qwen = {
       baseUrl: "https://dashscope.aliyuncs.com/compatible-mode/v1",
       apiKey: "fixture-key",
@@ -1273,9 +1274,104 @@ describe("SettingsView model integration", () => {
       models: [{ id: "qwen3.8-max", name: "qwen3.8-max" }],
     };
     config.agents.defaults.model.primary = "qwen/qwen3.8-max";
+    delete config.agents.defaults.models;
     window.openclaw.model.discoverModels = vi
       .fn()
       .mockResolvedValue({ ok: true, models: ["qwen3.8-max"] });
+    window.openclaw.model.getDefaultCapabilities = vi.fn(async (ref?: string) => {
+      const configured =
+        (config.agents?.defaults?.models?.[ref ?? ""]?.params?.thinking as string | undefined) ??
+        null;
+      return {
+        modelRef: ref ?? "qwen/qwen3.8-max",
+        providerKey: "qwen",
+        modelId: "qwen3.8-max",
+        thinkingLevels: [
+          { id: "off", label: "off" },
+          { id: "low", label: "low" },
+          { id: "medium", label: "medium" },
+          { id: "xhigh", label: "xhigh" },
+        ],
+        thinkingDefault: configured ?? "xhigh",
+        configuredThinking: configured,
+        canConfigureThinking: true,
+        nativeContextWindow: 1_000_000,
+        effectiveContextTokens: 1_000_000,
+        configuredContextTokens: null,
+        contextMode: "budget" as const,
+        contextOptions: [],
+        requiresLocalReload: false,
+        live: true,
+      };
+    });
+
+    const { wrapper, chat } = await open();
+    const actions = wrapper.get(".default-model-card .model-picker-actions");
+    const thinkingSelect = actions.get('[data-testid="default-thinking-select"]');
+    expect(wrapper.find('[data-testid="default-context-select"]').exists()).toBe(false);
+    expect(wrapper.find('[data-testid="default-context-readonly"]').exists()).toBe(false);
+    expect(thinkingSelect.findAll("option").map((option) => option.text())).toEqual([
+      "默认（超高）",
+      "关闭",
+      "低",
+      "中",
+      "超高",
+    ]);
+
+    const beforeOverride = structuredClone(config);
+    await thinkingSelect.setValue("low");
+    await flushPromises();
+    expect(window.openclaw.model.applyConfig).toHaveBeenCalledWith({
+      config: expect.objectContaining({
+        agents: expect.objectContaining({
+          defaults: expect.objectContaining({
+            models: { "qwen/qwen3.8-max": { params: { thinking: "low" } } },
+          }),
+        }),
+      }),
+      expectedConfig: beforeOverride,
+      action: "model-defaults",
+      providerKey: "qwen",
+    });
+    expect(thinkingSelect.findAll("option")[0]!.text()).toBe("跟随模型默认");
+
+    await thinkingSelect.setValue("__default__");
+    await flushPromises();
+    expect(config.agents?.defaults?.models?.["qwen/qwen3.8-max"]?.params?.thinking).toBeUndefined();
+    expect(thinkingSelect.findAll("option")[0]!.text()).toBe("默认（超高）");
+
+    chat.streaming = true;
+    await flushPromises();
+    expect(thinkingSelect.attributes("disabled")).toBeDefined();
+  });
+
+  it("hides the default thinking selector for non-reasoning models", async () => {
+    config.models.providers.qwen = {
+      baseUrl: "https://dashscope.aliyuncs.com/compatible-mode/v1",
+      apiKey: "fixture-key",
+      api: "openai-completions",
+      models: [{ id: "qwen-turbo", name: "qwen-turbo" }],
+    };
+    config.agents.defaults.model.primary = "qwen/qwen-turbo";
+    window.openclaw.model.discoverModels = vi
+      .fn()
+      .mockResolvedValue({ ok: true, models: ["qwen-turbo"] });
+    window.openclaw.model.getDefaultCapabilities = vi.fn().mockResolvedValue({
+      modelRef: "qwen/qwen-turbo",
+      providerKey: "qwen",
+      modelId: "qwen-turbo",
+      thinkingLevels: [],
+      thinkingDefault: "off",
+      configuredThinking: null,
+      canConfigureThinking: false,
+      nativeContextWindow: 1_000_000,
+      effectiveContextTokens: 1_000_000,
+      configuredContextTokens: null,
+      contextMode: "budget",
+      contextOptions: [],
+      requiresLocalReload: false,
+      live: true,
+    });
 
     const { wrapper } = await open();
     expect(wrapper.find('[data-testid="default-thinking-select"]').exists()).toBe(false);

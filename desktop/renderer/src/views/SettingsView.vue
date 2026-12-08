@@ -265,6 +265,7 @@
               <div class="model-picker-actions">
                 <DefaultModelPicker
                   class="model-picker-select"
+                  :class="{ 'model-picker-select--with-thinking': showDefaultThinkingControl }"
                   :model-value="selectedModel"
                   :models="modelOptions"
                   :model-status="modelOptionStatus"
@@ -273,6 +274,32 @@
                   :disabled="modelActionBusy || chatStore.streaming || Boolean(sessionRecovery)"
                   @change="selectModel"
                 />
+                <el-select
+                  v-if="showDefaultThinkingControl"
+                  class="model-thinking-select"
+                  data-testid="default-thinking-select"
+                  :model-value="selectedDefaultThinking"
+                  :aria-label="t('modelManager.thinkingLevel')"
+                  :disabled="
+                    modelActionBusy ||
+                    chatStore.streaming ||
+                    Boolean(sessionRecovery) ||
+                    Boolean(localOperation?.busy)
+                  "
+                  @change="selectDefaultThinking"
+                >
+                  <template #prefix>
+                    <span class="thinking-select-prefix">
+                      {{ t("modelManager.thinkingPrefix") }}
+                    </span>
+                  </template>
+                  <el-option
+                    v-for="option in defaultThinkingOptions"
+                    :key="option.value"
+                    :label="option.label"
+                    :value="option.value"
+                  />
+                </el-select>
               </div>
             </div>
           </template>
@@ -1049,7 +1076,14 @@ import {
   getDefaultAgentModelOverride,
   removeModelProviderConfig,
   removeProviderConnectionConfig,
+  updateDefaultModelParamsConfig,
+  type ModelReasoningEffort,
 } from "@/utils/model-provider";
+import {
+  buildDefaultThinkingOptions,
+  DEFAULT_THINKING_SENTINEL,
+} from "@/utils/default-model-thinking";
+import type { DefaultModelCapabilities } from "../../../src/default-model-params-types";
 import {
   mergeGitHubCopilotModelEntries,
   removeGitHubCopilotModelReferences,
@@ -1748,6 +1782,23 @@ const removableLocalConnections = computed(() =>
     .map((model) => ({ modelRef: getModelRef(model), name: model.name })),
 );
 const cloudTransition = ref(false);
+const defaultModelCapabilities = ref<DefaultModelCapabilities | null>(null);
+const savingDefaultThinking = ref(false);
+let defaultCapabilitiesRevision = 0;
+const activeDefaultCapabilities = computed(() =>
+  defaultModelCapabilities.value && defaultModelCapabilities.value.modelRef === selectedModel.value
+    ? defaultModelCapabilities.value
+    : null,
+);
+const defaultThinkingOptions = computed(() =>
+  buildDefaultThinkingOptions(activeDefaultCapabilities.value, t),
+);
+const showDefaultThinkingControl = computed(() =>
+  Boolean(selectedModel.value && defaultThinkingOptions.value.length > 0),
+);
+const selectedDefaultThinking = computed(
+  () => activeDefaultCapabilities.value?.configuredThinking ?? DEFAULT_THINKING_SENTINEL,
+);
 let modelViewDisposed = false;
 const modelActionBusy = computed(() =>
   Boolean(
@@ -1756,6 +1807,7 @@ const modelActionBusy = computed(() =>
     copilotDisconnecting.value ||
     cloudTransition.value ||
     providerSaving.value ||
+    savingDefaultThinking.value ||
     sessionRecovering.value ||
     localSelecting.value,
   ),
@@ -1767,6 +1819,7 @@ const modelMutationBlocked = computed(() =>
     copilotDisconnecting.value ||
     cloudTransition.value ||
     providerSaving.value ||
+    savingDefaultThinking.value ||
     sessionRecovery.value ||
     sessionRecovering.value ||
     localSelecting.value ||
@@ -2157,6 +2210,37 @@ function applyModelsConfig(config: any): void {
       providerCatalogLoading.value = false;
   });
   void loadLocalFileStatus();
+  void loadDefaultModelCapabilities(parsed.primary);
+}
+
+async function loadDefaultModelCapabilities(modelRef: string): Promise<void> {
+  const revision = ++defaultCapabilitiesRevision;
+  const trimmed = modelRef.trim();
+  if (!trimmed) {
+    defaultModelCapabilities.value = null;
+    return;
+  }
+  if (defaultModelCapabilities.value?.modelRef !== trimmed) {
+    defaultModelCapabilities.value = null;
+  }
+  const fetchCapabilities = window.openclaw?.model?.getDefaultCapabilities;
+  if (typeof fetchCapabilities !== "function") return;
+  try {
+    const capabilities = await fetchCapabilities(trimmed);
+    if (
+      modelViewDisposed ||
+      revision !== defaultCapabilitiesRevision ||
+      selectedModel.value !== trimmed
+    ) {
+      return;
+    }
+    defaultModelCapabilities.value =
+      capabilities && capabilities.modelRef === trimmed ? capabilities : null;
+  } catch (error) {
+    if (!modelViewDisposed && revision === defaultCapabilitiesRevision) {
+      console.warn("[settings] Could not load default model capabilities:", error);
+    }
+  }
 }
 
 async function loadLocalFileStatus(): Promise<void> {
@@ -2303,6 +2387,7 @@ onUnmounted(() => {
   copilotModelsGeneration += 1;
   localSnapshotRevision += 1;
   providerCatalogRevision += 1;
+  defaultCapabilitiesRevision += 1;
   modelViewDisposed = true;
 });
 
@@ -2353,6 +2438,56 @@ async function selectModel(modelRef: string) {
     await refreshModelsConfig();
   } finally {
     switchingModelRef.value = "";
+  }
+}
+
+async function selectDefaultThinking(rawValue: string): Promise<void> {
+  if (modelMutationBlocked.value || !selectedModel.value) return;
+  const modelRef = selectedModel.value;
+  const slash = modelRef.indexOf("/");
+  if (slash <= 0 || slash === modelRef.length - 1) return;
+  const providerKey = modelRef.slice(0, slash);
+  const nextThinking: ModelReasoningEffort | null =
+    rawValue === DEFAULT_THINKING_SENTINEL || !rawValue ? null : (rawValue as ModelReasoningEffort);
+  const currentThinking = activeDefaultCapabilities.value?.configuredThinking ?? null;
+  if (nextThinking === currentThinking) return;
+  savingDefaultThinking.value = true;
+  try {
+    const existing = await window.openclaw.config.read();
+    if (!existing || typeof existing !== "object" || Array.isArray(existing)) {
+      throw new Error("OpenClaw configuration is unavailable");
+    }
+    if (
+      chatStore.streaming ||
+      localOperation.value?.busy ||
+      sessionRecovery.value ||
+      sessionRecovering.value
+    ) {
+      throw new Error(t("localModel.operationBusy"));
+    }
+    const nextConfig = updateDefaultModelParamsConfig(existing, {
+      modelRef,
+      thinkingLevel: nextThinking,
+    });
+    await window.openclaw.model.applyConfig({
+      config: nextConfig,
+      expectedConfig: existing,
+      action: "model-defaults",
+      providerKey,
+    });
+    await refreshModelsConfig();
+    await loadDefaultModelCapabilities(modelRef);
+    ElMessage.success(t("modelManager.thinkingUpdated"));
+  } catch (error) {
+    ElMessage.error(
+      t("settings.configSaveFailed", {
+        error: formatModelError(error, t),
+      }),
+    );
+    await refreshModelsConfig();
+    await loadDefaultModelCapabilities(modelRef);
+  } finally {
+    savingDefaultThinking.value = false;
   }
 }
 
@@ -3013,6 +3148,11 @@ async function clearChatHistory() {
     flex: 1;
     min-width: 220px;
   }
+
+  .model-thinking-select {
+    flex: 1 1 160px;
+    width: auto;
+  }
 }
 
 .card-row.no-border {
@@ -3278,15 +3418,49 @@ async function clearChatHistory() {
   gap: 24px;
 }
 
+.default-model-card .row-label {
+  flex-shrink: 0;
+  white-space: nowrap;
+}
+
 .model-picker-actions {
   display: flex;
   align-items: center;
+  justify-content: flex-end;
   gap: 8px;
-  flex-shrink: 0;
+  flex: 1;
+  min-width: 0;
 }
 
 .model-picker-select {
   width: 360px;
+  max-width: 100%;
+}
+
+.model-picker-select--with-thinking {
+  width: 310px;
+  flex: 0 1 310px;
+  min-width: 180px;
+}
+
+.model-thinking-select {
+  width: 196px;
+  flex: 0 0 196px;
+}
+
+.model-thinking-select :deep(.el-select__wrapper) {
+  min-height: 34px;
+  border-radius: 7px;
+}
+
+.thinking-select-prefix {
+  color: var(--text-secondary);
+  font-size: 12px;
+  padding-right: 6px;
+  border-right: 1px solid var(--el-border-color-lighter);
+  margin-right: 2px;
+  line-height: 1;
+  white-space: nowrap;
 }
 
 .search-provider-group {

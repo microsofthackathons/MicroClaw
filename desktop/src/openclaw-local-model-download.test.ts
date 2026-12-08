@@ -67,6 +67,39 @@ describe("official runtime download retry", () => {
     },
   );
 
+  it("suppresses false 100% progress spikes from tiny poisoned CDN XML before retrying", async () => {
+    const onProgress = vi.fn();
+    const request = { ...params, onProgress };
+    const download = vi
+      .fn()
+      .mockImplementationOnce(async (input) => {
+        input.onMicroclawResponse(responseUrl);
+        // Simulate a 507-byte Azure Blob <BlockList> XML response hitting 100% before SHA-256 fails.
+        input.onProgress?.({ downloadedSize: 507, totalSize: 507, bytesPerSecond: 1024 * 1024 });
+        input.onProgress?.({ downloadedSize: 507, totalSize: 0, bytesPerSecond: 1024 * 1024 });
+        throw new Error("download SHA-256 mismatch: expected pinned, got xml");
+      })
+      .mockImplementationOnce(async (input) => {
+        input.onProgress?.({
+          downloadedSize: 4 * 1024 * 1024,
+          totalSize: 18_407_457,
+          bytesPerSecond: 20 * 1024 * 1024,
+        });
+        input.onProgress?.({
+          downloadedSize: 18_407_457,
+          totalSize: 18_407_457,
+          bytesPerSecond: 25 * 1024 * 1024,
+        });
+        return "verified";
+      });
+    expect(await downloadWithOfficialGitHubRetry(request, download)).toBe("verified");
+    expect(onProgress).toHaveBeenCalledTimes(2);
+    expect(onProgress.mock.calls.map(([status]) => status.downloadedSize)).toEqual([
+      4 * 1024 * 1024,
+      18_407_457,
+    ]);
+  });
+
   it("does not keep retrying invalid content", async () => {
     const failure = new Error("download SHA-256 mismatch: expected pinned, got invalid");
     const download = vi.fn(async (input) => {

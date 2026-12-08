@@ -98,7 +98,10 @@ for (const [taskId, providerKey, expectedBaseUrl, sampleModelRef, defaultModelPa
       thinkingDefault: "xhigh",
       contextMode: "budget",
       nativeContextWindow: 1_000_000,
-      extraControlsHidden: true,
+      thinkingControlVisible: true,
+      sameRowAsModelPicker: true,
+      contextControlsHidden: true,
+      thinkingRoundTripOk: true,
     },
   ],
   [
@@ -114,7 +117,10 @@ for (const [taskId, providerKey, expectedBaseUrl, sampleModelRef, defaultModelPa
       thinkingDefault: "max",
       contextMode: "budget",
       nativeContextWindow: 1_000_000,
-      extraControlsHidden: true,
+      thinkingControlVisible: true,
+      sameRowAsModelPicker: true,
+      contextControlsHidden: true,
+      thinkingRoundTripOk: true,
     },
   ],
 ]) {

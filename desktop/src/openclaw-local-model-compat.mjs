@@ -113,8 +113,27 @@ export async function downloadWithOfficialGitHubRetry(params, download) {
   )
     return download(params);
   let responseUrl;
+  const minInitialProgressBytes = 1024 * 1024;
   try {
-    return await download({ ...params, onMicroclawResponse: (value) => (responseUrl = value) });
+    return await download({
+      ...params,
+      onMicroclawResponse: (value) => (responseUrl = value),
+      ...(params.onProgress
+        ? {
+            onProgress: (status) => {
+              // Suppress bogus 100% progress spikes from tiny poisoned CDN XML responses
+              // (for example, a 507-byte Azure Blob <BlockList>) before SHA-256 retry runs.
+              if (
+                (status.totalSize > 0 && status.totalSize < minInitialProgressBytes) ||
+                (status.totalSize === 0 && status.downloadedSize < minInitialProgressBytes)
+              ) {
+                return;
+              }
+              params.onProgress(status);
+            },
+          }
+        : {}),
+    });
   } catch (error) {
     if (
       params.signal?.aborted ||

@@ -250,6 +250,11 @@ async function installUxAndErrorObserver(page) {
       if (current.downloadOverlay && !current.confirmDownload) {
         const label =
           document.querySelector(".download-panel .progress-label")?.textContent?.trim() ?? "";
+        const stepText =
+          document.querySelector('[data-testid="local-download-step"]')?.textContent?.trim() ?? "";
+        const elapsedText =
+          document.querySelector('[data-testid="local-download-elapsed"]')?.textContent?.trim() ??
+          "";
         const metricsText =
           document
             .querySelector('[data-testid="local-download-progress"]')
@@ -268,7 +273,7 @@ async function installUxAndErrorObserver(page) {
         );
         const percentMatch = /^(\d{1,3})%$/.exec(percentText);
         const percent = percentMatch ? Number.parseInt(percentMatch[1], 10) : null;
-        const key = `${label}|${metricsText}|${determinate}`;
+        const key = `${label}|${stepText}|${elapsedText}|${metricsText}|${determinate}`;
         if (key !== state.lastProgressKey) {
           if (state.lastProgressChangedAt > 0) {
             const stall = now - state.lastProgressChangedAt;
@@ -279,10 +284,12 @@ async function installUxAndErrorObserver(page) {
           }
           state.lastProgressKey = key;
           state.lastProgressChangedAt = now;
-          if (state.progressSamples.length < 400) {
+          if (state.progressSamples.length < 1000) {
             state.progressSamples.push({
               at: now,
               label,
+              stepText,
+              elapsedText,
               metricsText: metricsText.slice(0, 140),
               percent,
               speedText,
@@ -458,6 +465,8 @@ export function analyzeModalUxTimeline(modalEvents, progressSamples) {
   }
 
   const distinctLabels = [];
+  const stepLabelsSeen = [];
+  const nonMonotonicTransitions = [];
   let determinateSeen = false;
   let speedSeen = false;
   let percentMonotonic = true;
@@ -468,6 +477,9 @@ export function analyzeModalUxTimeline(modalEvents, progressSamples) {
     if (sample.label && !distinctLabels.includes(sample.label)) {
       distinctLabels.push(sample.label);
     }
+    if (sample.stepText && !stepLabelsSeen.includes(sample.stepText)) {
+      stepLabelsSeen.push(sample.stepText);
+    }
     if (sample.determinate) determinateSeen = true;
     if (sample.speedText && /\d+\s*MB\/s/i.test(sample.speedText)) speedSeen = true;
     if (sample.label !== currentStageLabel) {
@@ -477,6 +489,16 @@ export function analyzeModalUxTimeline(modalEvents, progressSamples) {
     if (typeof sample.percent === "number") {
       if (sample.percent + 1 < maxPercentInStage) {
         percentMonotonic = false;
+        if (nonMonotonicTransitions.length < 5) {
+          nonMonotonicTransitions.push({
+            at: sample.at ?? null,
+            label: sample.label ?? "",
+            stepText: sample.stepText ?? "",
+            fromPercent: maxPercentInStage,
+            toPercent: sample.percent,
+            metricsText: sample.metricsText ?? "",
+          });
+        }
       }
       if (sample.percent > maxPercentInStage) maxPercentInStage = sample.percent;
     }
@@ -487,10 +509,12 @@ export function analyzeModalUxTimeline(modalEvents, progressSamples) {
     flickerCount: flickerDetails.length,
     flickerDetails,
     distinctProgressLabels: distinctLabels,
+    stepLabelsSeen,
     progressSampleCount: (progressSamples ?? []).length,
     determinateSeen,
     speedSeen,
     percentMonotonic,
+    nonMonotonicTransitions,
   };
 }
 

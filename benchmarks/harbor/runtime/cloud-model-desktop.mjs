@@ -846,20 +846,48 @@ export async function executeCloudModelLifecycle(
       .trim();
     const afterSelectDisk = await readCloudProviderDiskState(root, providerKey);
 
-    // 4b. Verify automatic Gateway capabilities (thinking levels & native context window)
-    // without exposing extra tuning controls in Settings UI.
+    // 4b. Verify automatic Gateway capabilities (thinking levels & native context window),
+    // inline reasoning-effort selector on the same row as the default model picker,
+    // and real UI round-trip persistence (set explicit level -> restore model default).
     const capabilities = await page
       .evaluate((ref) => window.openclaw.model.getDefaultCapabilities(ref), chosenModelRef)
       .catch(() => null);
     const exposedThinkingLevels = Array.isArray(capabilities?.thinkingLevels)
       ? capabilities.thinkingLevels.map((level) => level.id)
       : [];
-    const extraControlsHidden = await page.evaluate(
-      () =>
-        !document.querySelector('[data-testid="default-thinking-select"]') &&
-        !document.querySelector('[data-testid="default-context-select"]') &&
-        !document.querySelector('[data-testid="default-context-readonly"]'),
+    const expectThinkingControl = Boolean(
+      capabilities?.canConfigureThinking && exposedThinkingLevels.length > 1,
     );
+    if (expectThinkingControl) {
+      await page
+        .getByTestId("default-thinking-select")
+        .waitFor({ state: "visible", timeout: 15000 });
+    }
+    const controlLayout = await page.evaluate(() => {
+      const picker = document.querySelector('[data-testid="default-model-picker"]');
+      const thinking = document.querySelector('[data-testid="default-thinking-select"]');
+      const pickerRect = picker?.getBoundingClientRect() ?? null;
+      const thinkingRect = thinking?.getBoundingClientRect() ?? null;
+      const thinkingVisible = Boolean(
+        thinkingRect && thinkingRect.width > 0 && thinkingRect.height > 0,
+      );
+      const sameRowAsModelPicker = Boolean(
+        pickerRect &&
+        thinkingVisible &&
+        Math.abs(pickerRect.top - thinkingRect.top) < 12 &&
+        thinkingRect.left >= pickerRect.right - 2,
+      );
+      const contextControlsHidden =
+        !document.querySelector('[data-testid="default-context-select"]') &&
+        !document.querySelector('[data-testid="default-context-readonly"]');
+      const thinkingText = thinking?.textContent?.replace(/\s+/g, " ").trim() ?? "";
+      return {
+        thinkingVisible,
+        sameRowAsModelPicker,
+        contextControlsHidden,
+        thinkingText,
+      };
+    });
 
     const defaultCardAudit = await auditSurfaceUx(
       page,
@@ -870,13 +898,126 @@ export async function executeCloudModelLifecycle(
     );
     uxAudits.push(defaultCardAudit);
 
+    await safeCapture(page, "default-model-selected", {
+      chosenModelRef,
+      pickerLabelAfterSelect,
+      discoveredCount: choices.length,
+      controlLayout,
+    });
+
+    // Exercise inline reasoning effort override -> restore default through the real UI.
+    const zhThinkingOptionLabel = {
+      off: "关闭",
+      on: "开启",
+      minimal: "极低",
+      low: "低",
+      medium: "中",
+      high: "高",
+      xhigh: "超高",
+      max: "最高",
+      adaptive: "自适应",
+    };
+    let thinkingRoundTripOk = !expectThinkingControl;
+    let appliedThinkingLevel = null;
+    let restoredThinkingDefault = !expectThinkingControl;
+    let thinkingSwitchMs = 0;
+    if (expectThinkingControl) {
+      const targetLevel =
+        exposedThinkingLevels.find((id) => id === "low" && id !== capabilities?.thinkingDefault) ??
+        exposedThinkingLevels.find((id) => id !== capabilities?.thinkingDefault) ??
+        null;
+      const targetOption = capabilities?.thinkingLevels?.find((item) => item.id === targetLevel);
+      const targetLabel = targetOption
+        ? zhThinkingOptionLabel[targetOption.label?.toLowerCase() === "on" ? "on" : targetOption.id]
+        : null;
+      if (targetLevel && targetLabel) {
+        const waitForThinkingSelectEnabled = () =>
+          waitFor(
+            () =>
+              page.evaluate(() => {
+                const el = document.querySelector('[data-testid="default-thinking-select"]');
+                if (!el) return false;
+                const wrapper = el.querySelector(".el-select__wrapper");
+                const input = el.querySelector("input");
+                return (
+                  !el.classList.contains("is-disabled") &&
+                  !wrapper?.classList.contains("is-disabled") &&
+                  !input?.disabled
+                );
+              }),
+            (enabled) => enabled === true,
+            30000,
+            200,
+          );
+        const switchStarted = Date.now();
+        const thinkingSelect = page.getByTestId("default-thinking-select");
+        await thinkingSelect.locator(".el-select__wrapper").click();
+        const optionItem = page
+          .locator(".el-select-dropdown:visible .el-select-dropdown__item")
+          .filter({ hasText: new RegExp(`^${targetLabel}$`) })
+          .first();
+        await optionItem.waitFor({ state: "visible", timeout: 10000 });
+        await optionItem.click();
+        await waitFor(
+          () => readCloudProviderDiskState(root, providerKey),
+          (disk) => disk.primaryThinking === targetLevel,
+          60000,
+          400,
+        );
+        await waitForThinkingSelectEnabled();
+        const capAfterOverride = await waitFor(
+          () =>
+            page.evaluate(
+              (ref) => window.openclaw.model.getDefaultCapabilities(ref),
+              chosenModelRef,
+            ),
+          (cap) => cap?.configuredThinking === targetLevel,
+          15000,
+          300,
+        );
+        appliedThinkingLevel = capAfterOverride?.configuredThinking ?? null;
+
+        await thinkingSelect.locator(".el-select__wrapper").click();
+        const defaultOption = page
+          .locator(".el-select-dropdown:visible .el-select-dropdown__item")
+          .filter({ hasText: /^跟随模型默认$/ })
+          .first();
+        await defaultOption.waitFor({ state: "visible", timeout: 10000 });
+        await defaultOption.click();
+        await waitFor(
+          () => readCloudProviderDiskState(root, providerKey),
+          (disk) => disk.primaryThinking === null,
+          60000,
+          400,
+        );
+        await waitForThinkingSelectEnabled();
+        const capAfterReset = await waitFor(
+          () =>
+            page.evaluate(
+              (ref) => window.openclaw.model.getDefaultCapabilities(ref),
+              chosenModelRef,
+            ),
+          (cap) => cap?.configuredThinking === null,
+          15000,
+          300,
+        );
+        restoredThinkingDefault = capAfterReset?.configuredThinking === null;
+        thinkingSwitchMs = Date.now() - switchStarted;
+        thinkingRoundTripOk = appliedThinkingLevel === targetLevel && restoredThinkingDefault;
+      }
+    }
+
     const defaultModelParams = {
       ok:
         Boolean(capabilities?.live) &&
         capabilities?.contextMode === "budget" &&
         typeof capabilities?.nativeContextWindow === "number" &&
         capabilities.nativeContextWindow >= 128_000 &&
-        extraControlsHidden &&
+        controlLayout.contextControlsHidden &&
+        (!expectThinkingControl ||
+          (controlLayout.thinkingVisible &&
+            controlLayout.sameRowAsModelPicker &&
+            thinkingRoundTripOk)) &&
         defaultCardAudit.untranslatedKeys.length === 0,
       live: Boolean(capabilities?.live),
       canConfigureThinking: Boolean(capabilities?.canConfigureThinking),
@@ -884,7 +1025,14 @@ export async function executeCloudModelLifecycle(
       thinkingDefault: capabilities?.thinkingDefault ?? null,
       contextMode: capabilities?.contextMode ?? null,
       nativeContextWindow: capabilities?.nativeContextWindow ?? null,
-      extraControlsHidden,
+      thinkingControlVisible: controlLayout.thinkingVisible,
+      sameRowAsModelPicker: controlLayout.sameRowAsModelPicker,
+      thinkingText: controlLayout.thinkingText,
+      contextControlsHidden: controlLayout.contextControlsHidden,
+      thinkingRoundTripOk,
+      appliedThinkingLevel,
+      restoredThinkingDefault,
+      thinkingSwitchMs,
     };
 
     const selectOk =
@@ -893,12 +1041,6 @@ export async function executeCloudModelLifecycle(
       !/切换中/.test(pickerLabelAfterSelect) &&
       defaultModelParams.ok;
 
-    await safeCapture(page, "default-model-selected", {
-      chosenModelRef,
-      pickerLabelAfterSelect,
-      discoveredCount: choices.length,
-      defaultModelParams,
-    });
     await checkpoint("default-model-selected", {
       ok: selectOk,
       providerKey,

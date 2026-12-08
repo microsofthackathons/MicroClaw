@@ -8,6 +8,39 @@ export interface ManagedDownloadProgress {
   speedMBps?: number;
 }
 
+export interface ManagedDownloadStep {
+  current: number;
+  total: number;
+}
+
+const DOWNLOAD_STAGE_ORDER: readonly ManagedDownloadProgress["stage"][] = [
+  "runtime",
+  "chat",
+  "embedding",
+];
+
+export function resolveManagedDownloadStep(
+  stage: ManagedDownloadProgress["stage"],
+  download?: { runtimeDiskBytes: number; modelBytes: number; embeddingBytes: number },
+): ManagedDownloadStep | null {
+  if (!download) return null;
+  const planned: Array<ManagedDownloadProgress["stage"]> = [];
+  if (download.runtimeDiskBytes > 0) planned.push("runtime");
+  if (download.modelBytes > 0) planned.push("chat");
+  if (download.embeddingBytes > 0) planned.push("embedding");
+  if (!planned.includes(stage)) {
+    planned.push(stage);
+    planned.sort(
+      (left, right) => DOWNLOAD_STAGE_ORDER.indexOf(left) - DOWNLOAD_STAGE_ORDER.indexOf(right),
+    );
+  }
+  if (planned.length <= 1) return null;
+  return {
+    current: planned.indexOf(stage) + 1,
+    total: planned.length,
+  };
+}
+
 const DOWNLOAD_PROGRESS =
   /^Downloading (.{1,160}?)(?:…|\.{3})\s*(\d{1,3})% \((\d+(?:\.\d+)?)\/(\d+(?:\.\d+)?) GB, (\d+(?:\.\d+)?) MB\/s\)$/u;
 const RUNTIME_PERCENT_ONLY_PROGRESS = /^Downloading llama\.cpp runtime(?:…|\.{3})\s*(\d{1,3})%$/u;

@@ -5,6 +5,7 @@ import {
   hasOnlyTransientLocalModelBlockers,
   localizeLocalModelBlocker,
   parseManagedDownloadProgress,
+  resolveManagedDownloadStep,
   summarizeManagedDownload,
 } from "./local-model-presentation";
 
@@ -67,6 +68,25 @@ describe("managed download progress presentation", () => {
         percent: 80,
       },
     );
+  });
+
+  it("computes segmented download steps only when multiple stages need downloading", () => {
+    const allThree = {
+      runtimeDiskBytes: 2 * 1024 ** 3,
+      modelBytes: 2740937888,
+      embeddingBytes: 328577056,
+    };
+    expect(resolveManagedDownloadStep("runtime", allThree)).toEqual({ current: 1, total: 3 });
+    expect(resolveManagedDownloadStep("chat", allThree)).toEqual({ current: 2, total: 3 });
+    expect(resolveManagedDownloadStep("embedding", allThree)).toEqual({ current: 3, total: 3 });
+
+    const twoStages = { runtimeDiskBytes: 0, modelBytes: 2740937888, embeddingBytes: 328577056 };
+    expect(resolveManagedDownloadStep("chat", twoStages)).toEqual({ current: 1, total: 2 });
+    expect(resolveManagedDownloadStep("embedding", twoStages)).toEqual({ current: 2, total: 2 });
+
+    const singleStage = { runtimeDiskBytes: 0, modelBytes: 2740937888, embeddingBytes: 0 };
+    expect(resolveManagedDownloadStep("chat", singleStage)).toBeNull();
+    expect(resolveManagedDownloadStep("chat", undefined)).toBeNull();
   });
 
   it("classifies transient blockers and localizes known backend blocker messages", () => {
