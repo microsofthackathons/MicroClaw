@@ -1,0 +1,11 @@
+{
+  "version": "1.5.0",
+  "downloadUrl": "https://github.com/angnuoli_microsoft/MicroClaw/releases/tag/v1.5.0",
+  "releasedAt": "2026-12-15T04:06:43.623Z",
+  "sha256": "95fd917eb9cc154b5d2edcd942163e8ebe4e66d8246e70baef473e4a9e46374f",
+  "releaseNotes": [
+    "connectors,harbor: sandbox Quark CLI execution, fix v1.0.26 userInfo parsing, and add mobile QR Harbor E2E (#187)",
+    "desktop,connectors: auto-fit wide PC pages in mobile Remote Browser (#186)",
+    "connectors: keep polling Taobao and JD login status when QR capture fails under active Remote Browser live view (#184)"
+  ]
+}
