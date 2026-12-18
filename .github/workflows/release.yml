@@ -135,12 +135,12 @@ jobs:
           )
 
       - name: Setup Node.js 26
-        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: "26"
 
       - name: Setup .NET 10 SDK
-        uses: actions/setup-dotnet@a98b56852c35b8e3190ac28c8c2271da59106c68 # v6.0.0
+        uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
         with:
           dotnet-version: "10.0.x"
 
@@ -280,7 +280,7 @@ jobs:
       # Publish a GitHub Release with the signed exe + update manifest when built from a tag.
       - name: Publish GitHub Release
         if: steps.version.outputs.has_tag == 'true' && (github.event_name == 'push' || inputs.publish_release)
-        uses: softprops/action-gh-release@efb35369e0ad2afab669f228072c1b0d510eae64 # v3.0.3
+        uses: softprops/action-gh-release@88b783939ccdbabad21b9a37510aed7fad5f2e60 # v3.0.5
         with:
           tag_name: ${{ steps.version.outputs.tag }}
           files: |
@@ -291,7 +291,7 @@ jobs:
 
       - name: Publish production-identity MSIX
         if: steps.version.outputs.has_tag == 'true' && (github.event_name == 'push' || inputs.publish_release) && env.MSIX_PRODUCTION_IDENTITY_CONFIGURED == 'true'
-        uses: softprops/action-gh-release@efb35369e0ad2afab669f228072c1b0d510eae64 # v3.0.3
+        uses: softprops/action-gh-release@88b783939ccdbabad21b9a37510aed7fad5f2e60 # v3.0.5
         with:
           tag_name: ${{ steps.version.outputs.tag }}
           files: desktop\release\MicroClawDesktop-*-x64.msix
