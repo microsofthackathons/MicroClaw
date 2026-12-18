@@ -1,11 +1,21 @@
 {
-  "version": "1.5.0",
-  "downloadUrl": "https://github.com/angnuoli_microsoft/MicroClaw/releases/tag/v1.5.0",
-  "releasedAt": "2026-12-15T04:06:43.623Z",
-  "sha256": "95fd917eb9cc154b5d2edcd942163e8ebe4e66d8246e70baef473e4a9e46374f",
+  "version": "1.7.0",
+  "downloadUrl": "https://github.com/angnuoli_microsoft/MicroClaw/releases/tag/v1.7.0",
+  "releasedAt": "2026-12-18T05:35:21.398Z",
+  "sha256": "5e30162e4847091b5761580bcd52220a4d618b31c7097f1ca58f774e301b2611",
   "releaseNotes": [
-    "connectors,harbor: sandbox Quark CLI execution, fix v1.0.26 userInfo parsing, and add mobile QR Harbor E2E (#187)",
-    "desktop,connectors: auto-fit wide PC pages in mobile Remote Browser (#186)",
-    "connectors: keep polling Taobao and JD login status when QR capture fails under active Remote Browser live view (#184)"
+    "desktop: make startup interactive and guide first-time model and phone setup (#218)",
+    "desktop: always enable GitHub Copilot without internal flag (#212)",
+    "connectors,harbor: compact GitHub dialog copy and add multi-account Harbor E2E task (#208)",
+    "followups,openmuse: add full cron/interval schedules, openmuse_manage_tasks, and reliable runNow handling (#206)",
+    "connectors: unify 0..N account model and add GitHub multi-account support (#205)",
+    "desktop,release: check updates via public latest.json on microsofthackathons/MicroClaw (#204)",
+    "chat: distinguish unsupported summary models from generic compaction failures (#221)",
+    "artifacts: keep travel itinerary budget totals in sync (#219)",
+    "openmuse: allow browser handoffs during chat and pin cards to verified tabs (#217)",
+    "openmuse,connectors: sync mobile new conversations across desktop and improve Xiaohongshu QR dialog & hidden Edge window (#215)",
+    "windows-node: route managed Windows Node cron exec approvals to approval clients (#211)",
+    "openmuse,windows-node: support outbound push, steered runs, and subagent executionContext (#209)",
+    "connectors,harbor: allow GitHub EMU underscore handles and adapt Harbor runtime to 0..N accounts[] (#207)"
   ]
 }
