@@ -1,16 +1,19 @@
 {
-  "version": "1.8.0",
-  "downloadUrl": "https://github.com/angnuoli_microsoft/MicroClaw/releases/tag/v1.8.0",
-  "releasedAt": "2026-12-19T16:23:00.527Z",
-  "sha256": "a6319ea31990f22fd528119acf8d3ea877c725f91f14517eb53c636c688ca6b3",
+  "version": "1.9.0",
+  "downloadUrl": "https://github.com/angnuoli_microsoft/MicroClaw/releases/tag/v1.9.0",
+  "releasedAt": "2026-12-21T05:51:28.565Z",
+  "sha256": "8f82197e2d6724ecf39509346cd4185174b3594009fe036fcfaee46c5cff4411",
   "releaseNotes": [
-    "openmuse: apply remote browser drafts to the original focused field (#230)",
-    "openmuse: summarize activity across conversations with task and tool evidence (#229)",
-    "installer: make desktop shortcuts optional and preserve Unicode paths (#225)",
-    "outlook: bundle and verify the public OAuth client (#233)",
-    "openmuse: stream live browser drags and release interrupted input (#228)",
-    "openmuse: verify remote browser handoffs and recover lost login tabs (#226)",
-    "desktop: prioritize remote browser typing frames (#227)",
-    "installer: reuse unchanged runtimes and show upgrade backup progress (#224)"
+    "openmuse: respect manual browser widths from the View panel (#241)",
+    "openmuse: review interleaved conversations by goal (#237)",
+    "copilot,cron: recover built-in automations paused after sign-in failures (#245)",
+    "openmuse: renew desktop bridge credentials and resume interrupted attachments (#244)",
+    "followups: read and copy complete reports from the original cron run (#243)",
+    "openmuse: explain missing connector setup and drop stale sign-in prompts (#242)",
+    "openmuse: recheck changing layouts and revert ineffective portrait fits (#240)",
+    "openmuse: fit fixed-width pages in portrait desktop sessions (#239)",
+    "openmuse: use model defaults for activity and discovery requests (#238)",
+    "openmuse: allow Outlook sign-in during active chat and cron runs (#235)",
+    "openmuse: send only changed runs when resuming chat (#236)"
   ]
 }
