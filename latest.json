@@ -1,19 +1,17 @@
 {
-  "version": "1.9.0",
-  "downloadUrl": "https://github.com/angnuoli_microsoft/MicroClaw/releases/tag/v1.9.0",
-  "releasedAt": "2026-12-21T05:51:28.565Z",
-  "sha256": "8f82197e2d6724ecf39509346cd4185174b3594009fe036fcfaee46c5cff4411",
+  "version": "1.10.0",
+  "downloadUrl": "https://github.com/angnuoli_microsoft/MicroClaw/releases/tag/v1.10.0",
+  "releasedAt": "2026-12-22T05:51:40.716Z",
+  "sha256": "a25363712dd66dac136b7823eb97f508083c9e6747daadac4e06859b6c4d7f70",
   "releaseNotes": [
-    "openmuse: respect manual browser widths from the View panel (#241)",
-    "openmuse: review interleaved conversations by goal (#237)",
-    "copilot,cron: recover built-in automations paused after sign-in failures (#245)",
-    "openmuse: renew desktop bridge credentials and resume interrupted attachments (#244)",
-    "followups: read and copy complete reports from the original cron run (#243)",
-    "openmuse: explain missing connector setup and drop stale sign-in prompts (#242)",
-    "openmuse: recheck changing layouts and revert ineffective portrait fits (#240)",
-    "openmuse: fit fixed-width pages in portrait desktop sessions (#239)",
-    "openmuse: use model defaults for activity and discovery requests (#238)",
-    "openmuse: allow Outlook sign-in during active chat and cron runs (#235)",
-    "openmuse: send only changed runs when resuming chat (#236)"
-  ]
+    "desktop: run standard-mode commands on the native Windows Gateway (#254)",
+    "openmuse: organize activity by topic and filter routine follow-ups (#253)",
+    "desktop: download and verify incremental updates in the app (#248)",
+    "openmuse: follow new tabs opened by remote browser gestures (#252)",
+    "openmuse: shrink oversized browser frames and allow handoff retries (#251)",
+    "weixin: persist inbound images as previewable media references (#250)",
+    "openmuse: distinguish image codes from numeric verification fields (#249)",
+    "copilot,cron: restore the recovery prompt for legacy heartbeat and memory jobs (#247)"
+  ],
+  "installerSize": 558181225
 }
