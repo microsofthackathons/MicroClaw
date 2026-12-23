@@ -1,30 +1,15 @@
 {
-  "version": "1.11.0",
-  "downloadUrl": "https://github.com/angnuoli_microsoft/MicroClaw/releases/tag/v1.11.0",
-  "releasedAt": "2026-12-23T14:27:15.675Z",
-  "sha256": "de72dd8e38826a95693e74940e4ff3df836d0c1bdab9703e3a23d52d6976c9bf",
+  "version": "1.12.0",
+  "downloadUrl": "https://github.com/angnuoli_microsoft/MicroClaw/releases/tag/v1.12.0",
+  "releasedAt": "2026-12-23T14:46:54.849Z",
+  "sha256": "59b212736cb81c6f9bf79492d29d63aecb560cbc9c183cb5137d8fb91fb6dc6b",
   "releaseNotes": [
-    "miniapps: add generic MiniApp capability routing and standalone DevBox Console (#267)",
-    "chat: add desktop quotes and route mobile replies through OpenClaw (#266)",
-    "openmuse: batch chat and follow-up activity reviews on desktop (#265)",
-    "followups: authorize read-only connector access per scheduled task (#264)",
-    "openmuse: expose calendar edits and deletes for the paired phone (#261)",
-    "openmuse: verify desktop originals before mobile download cleanup (#260)",
-    "desktop: add an opt-in Computer Control switch for the local Gateway (#259)",
-    "browser: share the managed profile and bind phone sign-in to the active page (#258)",
-    "desktop: add proactive checks and sync new developments to mobile Activity (#257)",
-    "upgrade: streamline lightweight backup, fast-path same-version updates, and add guardrails (#271)",
-    "upgrade: exclude desktop connectors directory from lightweight backup (#270)",
-    "upgrade: polish workspace guidance, symlink test fallback, and error parsing (#269)",
-    "upgrade: skip nested workspace symlinks and connector browser profiles during backup (#263)",
-    "devbox-console: sync DevTunnel ports, wait for forwarding listener, and tighten ACL/message checks (#268)",
-    "workiq: serialize bounded business requests without write replay (#262)",
-    "startup: close the Gateway cleanly before upgrades and retry session subscriptions (#256)"
+    "desktop: add automatic startup and periodic update checks (#273)"
   ],
-  "installerSize": 558113912,
+  "installerSize": 558114072,
   "delta": {
-    "baseSha256": "d6bf51d61d3b24dea0fdcfb709e3708199d5d5db4d190b5d7864d80ec9f49a77",
-    "sha256": "3aead5a328f7e8e8312225e32d38d535bd71a9e1b6f6e8b312b369d55a83af31",
-    "size": 98747187
+    "baseSha256": "cae43c94eccb542a560d50982ac87b133aa3bc4d6253618c6d1ae5315a6c055a",
+    "sha256": "b90cbaab38dab4ed44626b241401467150e877e53764417403a5d0fdfd683b36",
+    "size": 81830257
   }
 }
