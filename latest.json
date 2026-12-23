@@ -1,17 +1,30 @@
 {
-  "version": "1.10.0",
-  "downloadUrl": "https://github.com/angnuoli_microsoft/MicroClaw/releases/tag/v1.10.0",
-  "releasedAt": "2026-12-22T05:51:40.716Z",
-  "sha256": "a25363712dd66dac136b7823eb97f508083c9e6747daadac4e06859b6c4d7f70",
+  "version": "1.11.0",
+  "downloadUrl": "https://github.com/angnuoli_microsoft/MicroClaw/releases/tag/v1.11.0",
+  "releasedAt": "2026-12-23T14:27:15.675Z",
+  "sha256": "de72dd8e38826a95693e74940e4ff3df836d0c1bdab9703e3a23d52d6976c9bf",
   "releaseNotes": [
-    "desktop: run standard-mode commands on the native Windows Gateway (#254)",
-    "openmuse: organize activity by topic and filter routine follow-ups (#253)",
-    "desktop: download and verify incremental updates in the app (#248)",
-    "openmuse: follow new tabs opened by remote browser gestures (#252)",
-    "openmuse: shrink oversized browser frames and allow handoff retries (#251)",
-    "weixin: persist inbound images as previewable media references (#250)",
-    "openmuse: distinguish image codes from numeric verification fields (#249)",
-    "copilot,cron: restore the recovery prompt for legacy heartbeat and memory jobs (#247)"
+    "miniapps: add generic MiniApp capability routing and standalone DevBox Console (#267)",
+    "chat: add desktop quotes and route mobile replies through OpenClaw (#266)",
+    "openmuse: batch chat and follow-up activity reviews on desktop (#265)",
+    "followups: authorize read-only connector access per scheduled task (#264)",
+    "openmuse: expose calendar edits and deletes for the paired phone (#261)",
+    "openmuse: verify desktop originals before mobile download cleanup (#260)",
+    "desktop: add an opt-in Computer Control switch for the local Gateway (#259)",
+    "browser: share the managed profile and bind phone sign-in to the active page (#258)",
+    "desktop: add proactive checks and sync new developments to mobile Activity (#257)",
+    "upgrade: streamline lightweight backup, fast-path same-version updates, and add guardrails (#271)",
+    "upgrade: exclude desktop connectors directory from lightweight backup (#270)",
+    "upgrade: polish workspace guidance, symlink test fallback, and error parsing (#269)",
+    "upgrade: skip nested workspace symlinks and connector browser profiles during backup (#263)",
+    "devbox-console: sync DevTunnel ports, wait for forwarding listener, and tighten ACL/message checks (#268)",
+    "workiq: serialize bounded business requests without write replay (#262)",
+    "startup: close the Gateway cleanly before upgrades and retry session subscriptions (#256)"
   ],
-  "installerSize": 558181225
+  "installerSize": 558113912,
+  "delta": {
+    "baseSha256": "d6bf51d61d3b24dea0fdcfb709e3708199d5d5db4d190b5d7864d80ec9f49a77",
+    "sha256": "3aead5a328f7e8e8312225e32d38d535bd71a9e1b6f6e8b312b369d55a83af31",
+    "size": 98747187
+  }
 }
